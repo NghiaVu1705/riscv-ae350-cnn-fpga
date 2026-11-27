@@ -1,0 +1,27 @@
+# macOS / IDE
+.DS_Store
+*.gprj.user
+
+# Gowin synthesis / P&R build outputs (heavy)
+impl/
+temp/
+*.fs
+*.fs.7z
+blank.bin
+
+# Firmware build outputs
+build/
+*.o
+*.elf
+*.bin
+*.hex
+*.map
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Large datasets
+Data/

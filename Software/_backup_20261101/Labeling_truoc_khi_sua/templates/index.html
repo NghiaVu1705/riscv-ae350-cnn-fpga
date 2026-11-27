@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% set active = 'home' %}
+{% block content %}
+<h1>Gán nhãn biển số xe đồ chơi</h1>
+<p class="muted">Nguồn dữ liệu cho <b>PlateNet-T</b> (tìm biển) và <b>CharNet-T</b> (đọc ký tự) — pipeline LPR trên RISC-V AE350 + FPGA.</p>
+
+<div class="row" style="gap:14px;margin:18px 0;">
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:34px;font-weight:700;color:var(--acc);">{{ n.get('pending',0) }}</div>
+    <div class="muted">ảnh chờ gán</div>
+  </div>
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:34px;font-weight:700;color:var(--blue);color:var(--acc);">{{ n.get('in_progress',0) }}</div>
+    <div class="muted">đang gán</div>
+  </div>
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:34px;font-weight:700;color:var(--acc2);">{{ n.get('labeled',0) }}</div>
+    <div class="muted">đã gán xong</div>
+  </div>
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:34px;font-weight:700;">{{ total }}</div>
+    <div class="muted">ảnh tổng</div>
+  </div>
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:34px;font-weight:700;">{{ boxes }} / {{ chars }}</div>
+    <div class="muted">box / ký tự</div>
+  </div>
+</div>
+
+<div class="row" style="margin:12px 0;">
+  <a class="btn pri big" id="golabel" href="/label">▶ Bắt đầu gán ngay</a>
+  <a class="btn big" href="/data">Tải ảnh từ Drive / Tải lên</a>
+  <a class="btn big" href="/export">Xuất dataset</a>
+</div>
+
+<div class="card">
+  <b>Quy trình cho mỗi ảnh</b> <span class="muted">(2 bước trên cùng một trang)</span>
+  <ol style="color:var(--tx2);">
+    <li><b>PLATE</b> — kéo chuột vẽ box ôm sát biển số → hệ thống <b>cắt crop tự động</b> sang bước 2.</li>
+    <li><b>OCR</b> — trên ảnh crop, vạch tách ký tự tự sinh (Otsu + chiếu cột); kéo chỉnh lại nếu cần, gõ chuỗi ký tự (chỉ số + chữ, bỏ dấu <code>-</code> <code>.</code>), nhấn Lưu.</li>
+    <li>Nhấn <b>Hoàn tất &amp; sang tiếp</b> — ảnh vào hàng "đã gán", hệ thống tự đưa ảnh kế tiếp.</li>
+  </ol>
+  <p class="muted small">Hai người gán cùng lúc vẫn an toàn: mỗi ảnh khi claim sẽ bị <span class="chip blue">khoá 30 phút</span> theo tên bạn, không ai ghi đè làm việc của nhau.</p>
+</div>
+
+{% if recent %}
+<h2>Hoạt động gần đây</h2>
+<table>
+<tr><th>Ảnh</th><th>Trạng thái</th><th>Người gán</th><th>Thời điểm</th></tr>
+{% for r in recent %}
+<tr>
+  <td><a href="/label/{{ r['id'] }}">#{{ r['id'] }}</a></td>
+  <td><span class="chip {{ label(r['status'])[1] }}">{{ label(r['status'])[0] }}</span></td>
+  <td>{{ r['submitted_by'] }}</td>
+  <td class="muted">{{ r['submitted_at'] }}</td>
+</tr>
+{% endfor %}
+</table>
+{% endif %}
+{% endblock %}

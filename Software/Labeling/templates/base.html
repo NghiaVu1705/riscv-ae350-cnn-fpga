@@ -1,0 +1,42 @@
+{% macro nav(active) -%}
+<header class="topbar">
+  <a class="brand" href="/">🏷️ LPR <span>Labeler</span></a>
+  <nav>
+    <a href="/" class="{{ 'act' if active=='home' }}">Tổng quan</a>
+    <a href="/huong-dan" class="{{ 'act' if active=='guide' }}">Hướng dẫn</a>
+    <a href="/label" class="{{ 'act' if active=='label' }}">Gán nhãn</a>
+    <a href="/stats" class="{{ 'act' if active=='stats' }}">Thống kê</a>
+    <a href="/review" class="{{ 'act' if active=='review' }}">Kiểm tra</a>
+    <a href="/data" class="{{ 'act' if active=='data' }}">Dữ liệu</a>
+    <a href="/export" class="{{ 'act' if active=='export' }}">Xuất dataset</a>
+  </nav>
+  <div class="user">
+    {% if user %}
+      <span class="uname">{{ user }}</span>
+      <a href="/logout" class="muted small">thoát</a>
+    {% else %}
+      <form method="post" action="/login" class="row" style="gap:6px;">
+        <input name="name" placeholder="Tên của bạn (vd: nghia)" required
+               style="padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--tx);width:150px;">
+        <button class="btn pri" style="padding:6px 12px;">Vào</button>
+      </form>
+    {% endif %}
+  </div>
+</header>
+{%- endmacro %}
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}LPR Labeler{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+{% block head %}{% endblock %}
+</head>
+<body>
+{{ nav(active|default('')) }}
+<main>
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

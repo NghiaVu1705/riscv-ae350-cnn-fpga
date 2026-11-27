@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% set active = 'label' %}
+{% block content %}
+<div class="row" style="margin-bottom:12px;">
+  <h1 style="margin:0;flex:1;">Hàng chờ gán nhãn</h1>
+  <button class="btn pri big" id="claim">⚡ Lấy ảnh kế tiếp (Claim)</button>
+</div>
+
+{% if imgs %}
+<table>
+<tr><th>#</th><th>Ảnh</th><th>Kích thước</th><th>Trạng thái</th><th>Box</th><th>Người giữ</th><th></th></tr>
+{% for r in imgs %}
+<tr>
+  <td>{{ r['id'] }}</td>
+  <td><a href="/label/{{ r['id'] }}">{{ r['filename'] }}</a></td>
+  <td class="muted">{{ r['width'] }}×{{ r['height'] }}</td>
+  <td>
+    {% if r['lock_live'] %}<span class="chip blue">🔒 {{ r['st_vi'][0] }} · {{ r['locked_by'] }}</span>
+    {% elif r['stale'] %}<span class="chip amber">⏰ {{ r['st_vi'][0] }} (khoá hết hạn)</span>
+    {% else %}<span class="chip {{ r['st_vi'][1] }}">{{ r['st_vi'][0] }}</span>{% endif %}
+  </td>
+  <td class="muted">{{ r['nbtext'] }}/{{ r['nbar'] }} đã gán ký tự</td>
+  <td class="muted">{{ r['submitted_by'] or '' }}{% if r['reason'] %} <span class="muted small">({{ r['reason'] }})</span>{% endif %}</td>
+  <td><a class="btn" href="/label/{{ r['id'] }}">{{ 'Gán tiếp' if r['status'] in ('pending','in_progress') else 'Xem' }}</a></td>
+</tr>
+{% endfor %}
+</table>
+{% else %}
+<div class="notice">Chưa có ảnh nào trong hàng chờ. Vào <a href="/data">Dữ liệu</a> để đồng bộ từ Google Drive, tải lên ảnh, hoặc tạo ảnh mẫu để thử tool.</div>
+{% endif %}
+{% endblock %}
+{% block head %}<script>
+/* Script nằm trong <head> nên phải đợi DOM, nếu không #claim là null và nút Claim im lặng không làm gì */
+document.addEventListener('DOMContentLoaded',()=>{
+const btn=document.getElementById('claim');
+btn&&btn.addEventListener('click',async()=>{
+  if(!document.cookie.includes('lb_user')){alert('Bạn cần nhập tên (đăng nhập) trước!');return;}
+  btn.disabled=true;btn.textContent='Đang claim...';
+  try{
+    const r=await fetch('/api/claim',{method:'POST'});
+    if(r.status===401){alert('Hết phiên đăng nhập — F5 rồi thử lại.');return;}
+    const j=await r.json();
+    if(j.ok&&j.image_id){location.href='/label/'+j.image_id;}
+    else{btn.textContent='Hết ảnh chờ!';btn.disabled=false;
+      setTimeout(()=>btn.textContent='⚡ Lấy ảnh kế tiếp (Claim)',1500);}
+  }catch(e){btn.textContent='Lỗi!';}
+});
+});
+</script>{% endblock %}

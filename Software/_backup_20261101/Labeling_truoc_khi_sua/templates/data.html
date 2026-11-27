@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% set active = 'data' %}
+{% block content %}
+<h1>Dữ liệu ảnh</h1>
+{% if msg %}<div class="notice {{ 'green' if msg.startswith('✅') else 'red' }}">{{ msg }}</div>{% endif %}
+
+<div class="row" style="margin-bottom:14px;">
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:30px;font-weight:700;">{{ n_img }}</div><div class="muted">ảnh đã đăng ký</div>
+  </div>
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:30px;font-weight:700;color:var(--acc);">{{ n_req }}</div><div class="muted">đang chờ gán</div>
+  </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">① Đồng bộ từ Google Drive <span class="muted small">(khi đã chụp xong và up lên Drive)</span></h2>
+  <p class="small">Trên Google Drive: chọn thư mục ảnh → <b>Chia sẻ</b> → <b>Mọi người có đường liên kết</b> = <b>Người xem</b>. Dán link thư mục vào đây:</p>
+  <form method="post" class="row">
+    <input type="hidden" name="act" value="drive">
+    <input name="link" value="{{ drive_link }}" placeholder="https://drive.google.com/drive/folders/XXXX?usp=sharing"
+      style="flex:1;min-width:340px;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--tx);">
+    <button class="btn pri" onclick="this.textContent='⏳ Đang tải ...'">⬇ Đồng bộ</button>
+  </form>
+  <p class="muted small">Công cụ chấp nhận file .jpg .png .webp .bmp. Nếu thư mục > 50 file, gdown vẫn xử lý (cờ remaining_ok).
+  Nếu Google của bạn bị chặn nhanh: tải zip về máy → dùng nút <b>Tải lên</b> bên dưới.</p>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">② Tải ảnh lên trực tiếp</h2>
+  <form method="post" action="/data/upload" enctype="multipart/form-data" class="row" id="upform">
+    <input type="file" name="files" multiple accept=".jpg,.jpeg,.png,.webp,.bmp"
+      style="flex:1;min-width:300px;color:var(--tx2);">
+    <button class="btn pri">⬆ Tải lên</button>
+  </form>
+  <p class="muted small">Upload bị trùng tên sẽ tự đổi tên (đuôi _1 _2...). Ảnh điện thoại cần chụp ở dạng JPEG chuẩn.</p>
+</div>
+
+<div class="row">
+  <div class="card" style="flex:1;">
+    <h3>Duyệt lại thư mục <code>data/raw/</code></h3>
+    <p class="small muted">Nếu đã tự copy file ảnh vào thư mục raw bằng Finder/explorer, bấm để đăng ký vào hàng chờ.</p>
+    <form method="post"><input type="hidden" name="act" value="rescan"><button class="btn">🔍 Quét lại thư mục</button></form>
+  </div>
+  <div class="card" style="flex:1;">
+    <h3>Chưa có ảnh? Tạo ảnh mẫu mau</h3>
+    <p class="small muted">Sinh 4 ảnh biển số giả trong data/raw để thử quy trình gán + xuất dataset.</p>
+    <form method="post"><input type="hidden" name="act" value="synth"><button class="btn">🧪 Tạo 4 ảnh mẫu</button></form>
+  </div>
+</div>
+
+<h2>Quy trình đề xuất cho nhóm</h2>
+<ol style="color:var(--tx2);">
+  <li>Cắm camera chụp quanh sa bàn, chụp liên tục nhiều góc/ánh sáng cho mỗi xe → xuất JPEG.</li>
+  <li>Pack zip, up lên <b>Drive</b> chia sẻ link; người giữ server bấm Đồng bộ (hoặc ai đó tải zip về rồi Tải lên).</li>
+  <li>Cả 2 người vào <a href="/label">Gán nhãn</a> → bấm <b>Claim</b> — hệ thống chia việc tự động, không trùng ảnh.</li>
+  <li>Người có laptop mở server chỉ cần giữ terminal chạy; URL tunnel in trên console để bạn còn lại truy cập từ xa.</li>
+</ol>
+{% endblock %}

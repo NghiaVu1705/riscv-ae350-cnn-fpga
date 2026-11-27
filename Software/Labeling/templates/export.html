@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% set active = 'export' %}
+{% block content %}
+<h1>Dữ liệu xuất — đồng bộ tự động</h1>
+<p class="muted">Mỗi khi ai đó bấm <b>Hoàn tất</b>, ảnh và nhãn được ghi <b>ngay</b> vào <code>Final_Project/Data/Plate</code> và <code>Final_Project/Data/OCR</code> trên máy chạy server. Bỏ qua / gán lại / xoá ảnh thì file tương ứng cũng được gỡ khỏi đó. Không cần bấm xuất.</p>
+
+{% if done == '1' %}<div class="notice">✅ Đã ghi lại toàn bộ Data/ từ DB.</div>{% elif done == 'err' %}<div class="notice red">❌ Đồng bộ lại thất bại — xem console của server.</div>{% endif %}
+
+<div class="row" style="margin:14px 0;">
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:30px;font-weight:700;color:var(--acc);">{{ sync.db_labeled }}</div>
+    <div class="muted">ảnh đã gán trong DB</div>
+  </div>
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:30px;font-weight:700;color:var(--acc);">{{ sync.plate_images }}</div>
+    <div class="muted">ảnh trong Data/Plate/images</div>
+  </div>
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:30px;font-weight:700;color:var(--acc2);">{{ sync.ocr_plates }} / {{ sync.chars24 }}</div>
+    <div class="muted">crop biển / ô ký tự trong Data/OCR</div>
+  </div>
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:30px;font-weight:700;">{{ sync.split.get('train',0) }} · {{ sync.split.get('val',0) }} · {{ sync.split.get('test',0) }}</div>
+    <div class="muted">train · val · test (chia theo phiên chụp)</div>
+  </div>
+</div>
+
+<div class="card">
+  <b>Trạng thái đồng bộ:</b>
+  {% if sync.in_sync and not sync.last_error %}<span class="chip green">✔ Data/ khớp DB</span>
+  {% else %}<span class="chip amber">⚠ chưa khớp — bấm "Đồng bộ lại toàn bộ"</span>{% endif %}
+  <span class="muted small">· cập nhật lần cuối: {{ sync.updated or '—' }} · thư mục: <code>{{ sync.where }}</code></span>
+  {% if sync.last_error %}<div class="notice red" style="margin-top:8px;">Lỗi gần nhất ({{ sync.last_error.at }}): {{ sync.last_error.msg }}</div>{% endif %}
+</div>
+
+{% if mism or sync.bad_boxes %}
+<div class="notice red">
+  <b>⚠ {{ mism|length }} crop chưa khớp vạch chia ↔ số ký tự</b> — các box này <b>không</b> được ghi ô ký tự vào <code>Data/OCR/chars24</code> (tránh nhãn sai); hãy mở lại ảnh để kéo vạch cho khớp:
+  <ul>
+    {% for m in mism[:12] %}
+    <li><a href="/label/{{ m.1 }}">#{{ m.1 }}</a> — <code>{{ m.2 }}</code> · vạch chia: {{ '0' if not m.3 else m.3 }}</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div class="row" style="margin:18px 0;">
+  <form method="post" action="/export/write">
+    <button class="btn pri big">🔄 Đồng bộ lại toàn bộ vào Data/</button>
+  </form>
+  <a class="btn big" href="/export/plate.zip">⬇ plate_yolo.zip</a>
+  <a class="btn big" href="/export/ocr.zip">⬇ ocr_charnet.zip</a>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Định dạng dữ liệu</h2>
+  <h3>Plate — cho PlateNet-T (kiểu YOLO rút gọn, khớp hàm giải mã grid 10×8)</h3>
+  <pre class="mono" style="white-space:pre-wrap;">images/{ảnh}.jpg      ảnh ĐÃ XOAY ĐỨNG thật (không còn thẻ EXIF Orientation)
+labels/{ảnh}.txt      → từng dòng: <b>0 cx cy w h</b>  (chuẩn hoá 0..1, tâm — '0' là lớp plate)
+train.txt · val.txt · test.txt · dataset.yaml · meta.tsv
+   chia THEO PHIÊN CHỤP (ảnh chụp liên tiếp cùng cảnh ở chung 1 fold): test = fold 0, val = fold 1, train = fold 2-4</pre>
+  <h3>OCR — cho CharNet-T (24×24, 31 lớp: 0-9 + 21 chữ cái)</h3>
+  <pre class="mono" style="white-space:pre-wrap;">plates/{ảnh}_b{n}.png    crop biển nguyên độ phân giải
+chars/{ảnh}_b{n}_{i}.png từng ô ký tự (theo vạch chia bạn đánh)
+chars24/...              đúng 24×24 thang xám — nạp thẳng cho CharNet
+labels.tsv               plates_file &lt;tab&gt; chuỗi ký tự (sạch - .)
+chars.tsv                chars_file &lt;tab&gt; ký tự &lt;tab&gt; plates_file &lt;tab&gt; vị trí
+bad.tsv                  box lệch số vạch/số ký tự (không có ô ký tự)
+alphabet.json            31 ký tự + cấu hình đầu vào</pre>
+  <p class="muted small">CROP plate giữ nguyên DPI — việc resize/downscale để pipeline tự quyết định; chuỗi ký tự <b>không</b> lưu dấu <code>-</code> <code>.</code> (firmware chèn lại theo luật định dạng).</p>
+</div>
+{% endblock %}

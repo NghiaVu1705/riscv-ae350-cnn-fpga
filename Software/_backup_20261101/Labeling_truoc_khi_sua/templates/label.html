@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% set active = 'label' %}
+{% block content %}
+<div class="stagebar">
+  <b>Ảnh #{{ image['id'] }} — {{ image['filename'] }}</b>
+  <span class="chip {{ label(image['status'])[1] }}" id="stchip">{{ label(image['status'])[0] }}</span>
+  <span class="muted" id="lockinfo"></span>
+  <span class="fill"></span>
+  <button class="btn" id="btnSkip">Bỏ qua (ảnh lỗi / không biển)</button>
+  <button class="btn ok" id="btnSubmit">✔ Hoàn tất &amp; sang tiếp</button>
+</div>
+
+<div class="toolbar">
+  <button class="btn tact" id="mDraw">✚ Vẽ box <span class="kbd">B</span></button>
+  <button class="btn" id="mPan">✋ Kéo ảnh <span class="kbd">V</span></button>
+  <span class="muted small">Lăn chuột: thu/phóng · Có thể vẽ nhiều box (trường hợp nhiều biển)</span>
+  <span class="fill"></span>
+  <span class="muted small" id="boxcount"></span>
+</div>
+
+<div class="lwrap">
+  <div class="cwrap" id="cwrap"><canvas id="cv"></canvas></div>
+  <div class="side" id="cards"></div>
+</div>
+
+<div class="notice" style="margin-top:14px;">
+  <b>Mẹo gán nhanh:</b> box ôm <b>sát</b> viền biển (không ăn nền quá nhiều — crop sẽ thành ROI 128×32 cho CharNet).
+  Text chỉ gõ <b>số + chữ</b> (VD <code>43A12345</code>), dấu <code>-</code> và <code>.</code> không cần — firmware chèn lại theo luật định dạng.
+  Kéo vạch chia sọc trên crop để bám đúng ranh ký tự.
+</div>
+
+<div class="overlay" id="lostlock" style="display:none;">
+  <div style="font-size:20px;font-weight:700;color:var(--bad);">Khoá của bạn đã bị mất ⚠️</div>
+  <p class="muted">Ảnh có thể đã được người khác claim lại (khoá 30 phút hết hạn). Trang sẽ ở chế độ chỉ đọc.</p>
+  <div class="row">
+    <a class="btn pri" href="/label">Về hàng chờ &amp; claim ảnh khác</a>
+    <button class="btn" onclick="location.reload()">Tải lại trang</button>
+  </div>
+</div>
+{% endblock %}
+
+{% block head %}
+<script id="boot" type="application/json">{{ boot|safe }}</script>
+<script src="{{ url_for('static', filename='label.js') }}?v=8"></script>
+{% endblock %}

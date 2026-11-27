@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% set active = 'stats' %}
+{% block content %}
+<h1>Thống kê gán nhãn</h1>
+{% if stat %}
+<table>
+  <tr><th>Người</th><th>Ảnh hoàn tất</th><th>Box đã gán</th><th>Ký tự</th><th>Ảnh bỏ qua</th></tr>
+  {% for u, r in stat.items() %}
+  <tr>
+    <td><b>{{ u }}</b></td>
+    <td>{{ r['n_images'] }}</td>
+    <td>{{ r['n_boxes'] }}</td>
+    <td>{{ r['n_chars'] }}</td>
+    <td>{{ r['n_skips'] }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}
+<div class="notice">Chưa có ai gán nhãn nào. Bắt đầu ở <a href="/label">Gán nhãn</a>!</div>
+{% endif %}
+
+{% if recent %}
+<h2>15 nhãn gần nhất</h2>
+<table>
+  <tr><th>Thời điểm</th><th>Người</th><th>Ký tự</th><th>Ảnh</th></tr>
+  {% for r in recent %}
+  <tr>
+    <td class="muted">{{ r['ts'] }}</td>
+    <td>{{ r['u'] }}</td>
+    <td><code>{{ r['t'] }}</code></td>
+    <td class="muted">{{ r['f'] }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

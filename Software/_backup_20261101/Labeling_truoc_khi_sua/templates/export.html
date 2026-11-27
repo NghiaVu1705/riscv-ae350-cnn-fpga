@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% set active = 'export' %}
+{% block content %}
+<h1>Xuất dataset</h1>
+<p class="muted">Dataset ghi thẳng vào <code>Final_Project/Data/Plate</code> và <code>Final_Project/Data/OCR</code> (2 thư mục nhóm đã tạo), hoặc tải zip.</p>
+
+<div class="row" style="margin:14px 0;">
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:30px;font-weight:700;color:var(--acc);">{{ n_images }}</div>
+    <div class="muted">ảnh có box (PlateNet)</div>
+  </div>
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:30px;font-weight:700;color:var(--acc);">{{ n_boxes }}</div>
+    <div class="muted">box YOLO (Plate)</div>
+  </div>
+  <div class="card" style="flex:1;text-align:center;">
+    <div style="font-size:30px;font-weight:700;color:var(--acc2);">{{ n_ocr }}</div>
+    <div class="muted">crop có nhãn ký tự (OCR)</div>
+  </div>
+</div>
+
+{% if mism %}
+<div class="notice red">
+  <b>⚠ {{ mism|length }} crop chưa khớp vạch chia ↔ số ký tự</b> — sẽ bị ngoại lệ khi CharNet ghép ô; hãy mở lại ảnh import link dưới để sửa:
+  <ul>
+    {% for m in mism[:12] %}
+    <li><a href="/label/{{ m.1 }}">#{{ m.1 }}</a> — <code>{{ m.2 }}</code> · vạch chia: {{ '0' if not m.3 else m.3 }}</li>
+    {% endfor %}
+  </ul>
+  (Bạn vẫn có thể xuất — crop lệch sẽ bị bỏ ở file song song.)
+</div>
+{% endif %}
+
+<div class="row" style="margin:18px 0;">
+  <form method="post" action="/export/write">
+    <button class="btn pri big">💾 Ghi vào Data/Plate + Data/OCR</button>
+  </form>
+  <a class="btn big" href="/export/plate.zip">⬇ plate_yolo.zip</a>
+  <a class="btn big" href="/export/ocr.zip">⬇ ocr_charnet.zip</a>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Định dạng dữ liệu xuất</h2>
+  <h3>Plate — cho PlateNet-T (kiểu YOLO rút gọn, khớp hàm giải mã grid 10×8)</h3>
+  <pre class="mono" style="white-space:pre-wrap;">images/SAMPLE_01.jpg
+labels/SAMPLE_01.txt     → từng dòng: <b>0 cx cy w h</b>  (chuẩn hoá 0..1, uy tâm — chữ '0' là lớp plate)
+dataset.yaml · train.txt · val.txt (chia 90/10 ngẫu nhiên theo tên file)</pre>
+  <h3>OCR — cho CharNet-T (24×24, 31 lớp: 0-9 + 21 chữ cái)</h3>
+  <pre class="mono" style="white-space:pre-wrap;">plates/{ảnh}_b{n}.png    crop biển nguyên độ phân giải
+chars/{ảnh}_b{n}_{i}.png từng ô ký tự (theo vạch chia bạn đánh)
+chars24/...              đúng 24×24 thang xám — nạp thẳng cho CharNet
+labels.tsv               plates_file &lt;tab&gt; chuỗi ký tự (sạch - .)
+chars.tsv                chars_file &lt;tab&gt; ký tự &lt;tab&gt; plates_file &lt;tab&gt; vị trí
+alphabet.json            31 ký tự + cấu hình đầu vào</pre>
+  <p class="muted small">CROP plate giữ nguyên DPI — việc resize/downscale để pipeline tự quyết định; chuỗi ký tự <b>không</b> lưu dấu <code>-</code> <code>.</code> (firmware chèn lại theo luật định dạng).</p>
+</div>
+{% endblock %}

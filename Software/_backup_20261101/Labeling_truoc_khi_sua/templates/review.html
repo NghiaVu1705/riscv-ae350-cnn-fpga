@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% set active = 'review' %}
+{% block content %}
+<h1>Kiểm tra &amp; sửa nhãn</h1>
+<p class="muted">Trông chừng chất lượng: mở lại ảnh, gán lại (reset) hoặc xoá ảnh tệ.</p>
+<div class="row" style="margin:12px 0;">
+  {% for k, t in [('labeled','Đã gán'),('skipped','Đã bỏ qua'),('in_progress','Đang gán'),('pending','Chờ gán')] %}
+  <a class="btn {{ 'pri' if st==k }}" href="/review?st={{ k }}">{{ t }}</a>
+  {% endfor %}
+</div>
+
+{% if imgs %}
+<div class="grid">
+  {% for r in imgs %}
+  <div class="card" style="margin:0;">
+    <div class="row" style="align-items:flex-start;">
+      <a href="/label/{{ r['id'] }}" style="flex:1;min-width:0;">
+        <b>{{ r['filename'] }}</b>
+        <div class="muted small">#{{ r['id'] }} · {{ r['width'] }}×{{ r['height'] }}</div>
+      </a>
+      <span class="chip {{ label(r['status'])[1] }}">{{ label(r['status'])[0] }}</span>
+    </div>
+    <div class="small muted" style="margin-top:6px;">
+      {% if r['submitted_by'] %}bởi <b>{{ r['submitted_by'] }}</b> · {{ r['submitted_at'] }}{% endif %}
+      {% if r['reason'] %} — <i>{{ r['reason'] }}</i>{% endif %}
+    </div>
+    <div class="row" style="margin-top:8px;">
+      <a class="btn small" href="/label/{{ r['id'] }}">Mở</a>
+      <button class="btn" onclick="resetImg({{ r['id'] }})">↺ Gán lại</button>
+      <button class="btn danger" onclick="delImg({{ r['id'] }}, '{{ r['filename'] }}')">🗑 Xoá</button>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="notice">Trống (không có ảnh trạng thái này).</div>
+{% endif %}
+{% endblock %}
+{% block head %}<script>
+async function resetImg(id){
+  if(!confirm('Đưa ảnh này về trạng thái "Chờ gán"? (nhãn cũ được giữ, có thể sửa)'))return;
+  const r=await fetch(`/review/${id}/reset`,{method:'POST'});
+  const j=await r.json();
+  if(j.ok)location.reload(); else alert(j.error);
+}
+async function delImg(id,name){
+  if(!confirm(`Xoá ảnh "${name}"? File đẩy vào data/_trash, không khôi phục qua web.`))return;
+  const r=await fetch(`/review/${id}/delete`,{method:'POST'});
+  const j=await r.json();
+  if(j.ok)location.reload(); else alert(j.error);
+}
+</script>{% endblock %}

@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% set active = 'guide' %}
+{% block title %}Hướng dẫn gán nhãn · LPR Labeler{% endblock %}
+{% block content %}
+{# mốc thời gian (giây) của từng phần trong video — khớp storyboard khi dựng #}
+{% set chapters = [
+  (0, 'Mở đầu'), (12.2, 'Mỗi ảnh cần 3 việc'), (33.2, 'Đăng nhập, lấy ảnh'), (57.2, 'Làm quen giao diện'),
+  (75, 'Vẽ box'), (91.2, 'Gõ chuỗi ký tự'), (119, 'Kiểm tra vạch chia'), (140.6, 'Lưu và hoàn tất'),
+  (157.2, 'Biển hai dòng'), (193.3, 'Nhiều biển trong ảnh'), (206.7, 'Khi nào bỏ qua'),
+  (224.7, 'Sửa nhãn đã gán'), (237.8, 'Lưu ý cuối')] %}
+<h1>Hướng dẫn gán nhãn</h1>
+<p class="muted">Xem một lần (khoảng 4 phút 23 giây) rồi bắt đầu — mỗi ảnh chỉ mất 1–2 phút.</p>
+
+<div class="guide-grid">
+  <div>
+    {% if video_mb %}
+    <video id="gv" class="guide-video" controls preload="metadata" playsinline>
+      <source src="/huong-dan/video.mp4" type="video/mp4">
+      Trình duyệt không phát được video — <a href="/huong-dan/video.mp4">tải về để xem</a>.
+    </video>
+    <div class="row small muted" style="margin-top:6px;justify-content:space-between;">
+      <span>Video {{ '%.1f'|format(video_mb) }} MB · giọng đọc tiếng Việt, có chú thích trong hình</span>
+      <a href="/huong-dan/video.mp4" download="huong_dan_gan_nhan.mp4">⬇ Tải về</a>
+    </div>
+    <div class="chapters">
+      {% for s, name in chapters %}
+      <button type="button" class="btn small" data-t="{{ s }}"><span class="tm">{{ '%d:%02d'|format(s // 60, s % 60) }}</span>{{ name }}</button>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="notice red">Chưa có file video (<code>Documents/Video_HuongDan/huong_dan_gan_nhan.mp4</code> trên máy chủ).
+      Bạn vẫn có thể làm theo bảng quy tắc bên phải.</div>
+    {% endif %}
+  </div>
+
+  <aside class="card cheat">
+    <b>Tóm tắt quy tắc</b>
+    <ol>
+      <li>Vào link → nhập <b>tên của bạn</b> (mỗi người một tên khác nhau) → <b>Bắt đầu gán ngay</b>.</li>
+      <li>Phím <span class="kbd">B</span>, kéo chuột: <b>mỗi dòng chữ một box</b>, ôm sát chữ (đừng lấy vệt đen của cản xe).</li>
+      <li>Gõ chuỗi: chữ <b>HOA + số</b>, bỏ dấu <code>-</code> và <code>.</code>; biển không có chữ <b>I J O Q W</b>.</li>
+      <li>Nhìn các <b>vạch cam</b>: mỗi ký tự nằm gọn trong một ô. Lệch thì kéo vạch, hoặc bấm <b>↻ Căn vạch</b>.</li>
+      <li><b>Lưu</b> (<span class="kbd">Enter</span>) từng box → <b>Hoàn tất &amp; sang tiếp</b>.</li>
+    </ol>
+    <b>Bấm "Bỏ qua" (kèm lý do) khi</b>
+    <ul>
+      <li>ảnh trùng: <code>335.jpg</code> · <code>336.jpg</code> · <code>385.jpg</code>;</li>
+      <li>ảnh mờ nặng, không có biển, hoặc có biển nhưng không đọc nổi;</li>
+      <li>biển nghiêng quá nhiều.</li>
+    </ul>
+    <div class="notice red">
+      <b>Đừng</b> bấm Hoàn tất khi trong ảnh còn biển nhìn thấy mà chưa có box.<br>
+      <b>Không bấm 🗑 Xoá</b> ở trang Kiểm tra — chỉ người phụ trách xoá ảnh.
+    </div>
+    <div class="row" style="margin-top:10px;">
+      <a class="btn pri big" href="/label">▶ Bắt đầu gán ngay</a>
+    </div>
+  </aside>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const v = document.getElementById('gv');
+  if (!v) return;
+  const btns = [...document.querySelectorAll('.chapters [data-t]')];
+  btns.forEach(b => b.addEventListener('click', () => {
+    v.currentTime = parseFloat(b.dataset.t);
+    v.play().catch(() => {});
+  }));
+  v.addEventListener('timeupdate', () => {          // tô sáng phần đang phát
+    let cur = null;
+    for (const b of btns) if (parseFloat(b.dataset.t) <= v.currentTime + 0.05) cur = b;
+    btns.forEach(b => b.classList.toggle('now', b === cur));
+  });
+});
+</script>
+{% endblock %}
