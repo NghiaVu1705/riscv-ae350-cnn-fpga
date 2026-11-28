@@ -10,7 +10,7 @@
 # cách dùng
 # make led_blink                                   # 1 file trong thư mục
 # make FILE=test/abc.py                            # 1 file ở đường dẫn bất kỳ
-# make bundle FILES="main.py led_blink.py" NAME=app   # nhiều file -> out/app.bin
+# make bundle FILES="a.py b.py" NAME=app             # nhiều file -> out/app.bin
 
 
 PYTHON ?= python3
@@ -30,7 +30,7 @@ all: $(BINS)
 # quy tac chung: x.py -> out/x.bin
 $(OUT)/%.bin: %.py $(TOOL) | $(OUT)
 	$(PYTHON) $(TOOL) $< -o $@
-# make bundle FILES="main.py led_blink.py" NAME=app  ->  out/app.bin
+# make bundle FILES="a.py b.py" NAME=app  ->  out/app.bin
 bundle: | $(OUT)
 	$(PYTHON) $(TOOL) $(FILES) -o $(OUT)/$(NAME).bin
 
