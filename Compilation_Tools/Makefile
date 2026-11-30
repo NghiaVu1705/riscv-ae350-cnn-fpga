@@ -30,7 +30,7 @@ SRCS := $(filter-out $(TOOL),$(wildcard bringup/*.py))
 endif
 BINS := $(patsubst %.py,$(OUT)/%.bin,$(notdir $(SRCS)))
 
-.PHONY: all check clean help bundle app_log app_link
+.PHONY: all check clean help bundle app_log app_link app_ocr app_m2
 all: $(BINS)
 
 # quy tac chung: x.py -> out/x.bin
@@ -51,6 +51,12 @@ endif
 #   make app_link  -> out/app_link.bin   (uart_proto.py + app_link.py)
 app_log app_link: | $(OUT)
 	$(PYTHON) $(TOOL) $(FW)/uart_proto.py $(FW)/$@.py -o $(OUT)/$@.bin
+
+app_ocr: | $(OUT)
+	$(PYTHON) $(TOOL) $(FW)/uart_proto.py $(FW)/post_ops.py $(FW)/app_ocr.py -o $(OUT)/app_ocr.bin
+
+app_m2: | $(OUT)
+	$(PYTHON) $(TOOL) $(FW)/uart_proto.py $(FW)/img_ops.py $(FW)/post_ops.py $(FW)/det_ops.py $(FW)/app_m2.py -o $(OUT)/app_m2.bin
 
 # make ten_file  (khong can duoi .py)
 %: %.py

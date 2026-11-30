@@ -48,7 +48,7 @@ def compile_all(root):
     out = Path(tempfile.mkdtemp(prefix="check_"))
     # kich thuoc da biet tu cac lan bien dich truoc (None = chua biet)
     known = {"led_blink": 666, "uart_test": 450, "proto": 2162, "mul_test": 638,
-             "t_call": 870, "test_read": 218, "app_log": 2922, "app_link": 2910}
+             "t_call": 870, "test_read": 218, "app_log": 2922, "app_link": 2910, "app_ocr": 3202, "app_m2": 9498}
     srcs = sorted(p for p in list(tools.glob("*.py")) + list((tools / "bringup").glob("*.py"))
                   if p.name not in ("py2bin.py", "check_progress.py"))
     srcs += sorted((root).rglob("firmware_py/*.py"))
@@ -58,8 +58,9 @@ def compile_all(root):
         if s.parent.name == "firmware_py":
             lib = s.parent / "uart_proto.py"
             if s.name.startswith("app_") and lib.exists():
-                files = [str(lib), str(s)]          # app_*.py ghep voi thu vien uart_proto.py
-            elif s.name == "uart_proto.py" or not s.name.startswith("app_"):
+                extra = {"app_ocr": ["post_ops.py"], "app_m2": ["img_ops.py", "post_ops.py", "det_ops.py"]}.get(s.stem, [])      # thu vien phu cua tung app
+                files = [str(lib)] + [str(s.parent / e) for e in extra] + [str(s)]
+            elif not s.name.startswith("app_"):
                 rec(f"bien dich {s.name}", "SKIP", "thu vien, bien dich cung app_*.py")
                 continue
         r = subprocess.run([sys.executable, str(py2bin)] + files + ["-o", str(o)],
