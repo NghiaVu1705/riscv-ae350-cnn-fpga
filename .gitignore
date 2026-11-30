@@ -25,3 +25,4 @@ venv/
 
 # Large datasets
 Data/
+__pycache__/

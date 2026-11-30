@@ -6,6 +6,8 @@
 #   make check             in kich thuoc + sha256 cua cac .bin
 #   make clean             xoa thu muc out/
 #   make help
+#   make app_log | app_link   ghep thu vien + ung dung trong handoff_runtime_tools/firmware_py
+#   (chay trong Compilation_Tools; chuong trinh thu board dat trong bringup/; PYTHON=python neu khong co python3)
 #   make bundle FILES="a.py b.py" NAME=app   gop nhieu file -> out/app.bin
 # cách dùng
 # make led_blink                                   # 1 file trong thư mục
@@ -16,15 +18,19 @@
 PYTHON ?= python3
 OUT    ?= out
 TOOL   := py2bin.py
+FW     := ../handoff_runtime_tools/firmware_py
+
+# chuong trinh thu board nam trong bringup/: make led_blink van chay nhu cu
+vpath %.py bringup
 
 ifdef FILE
 SRCS := $(FILE)
 else
-SRCS := $(filter-out $(TOOL),$(wildcard *.py))
+SRCS := $(filter-out $(TOOL),$(wildcard bringup/*.py))
 endif
 BINS := $(patsubst %.py,$(OUT)/%.bin,$(notdir $(SRCS)))
 
-.PHONY: all check clean help bundle
+.PHONY: all check clean help bundle app_log app_link
 all: $(BINS)
 
 # quy tac chung: x.py -> out/x.bin
@@ -40,6 +46,12 @@ $(OUT)/$(notdir $(basename $(FILE))).bin: $(FILE) $(TOOL) | $(OUT)
 	$(PYTHON) $(TOOL) $< -o $@
 endif
 
+# ung dung ghep thu vien (chay trong Compilation_Tools):
+#   make app_log   -> out/app_log.bin    (uart_proto.py + app_log.py)
+#   make app_link  -> out/app_link.bin   (uart_proto.py + app_link.py)
+app_log app_link: | $(OUT)
+	$(PYTHON) $(TOOL) $(FW)/uart_proto.py $(FW)/$@.py -o $(OUT)/$@.bin
+
 # make ten_file  (khong can duoi .py)
 %: %.py
 	@$(MAKE) --no-print-directory $(OUT)/$@.bin
@@ -54,4 +66,4 @@ clean:
 	rm -rf $(OUT)
 
 help:
-	@sed -n '1,9p' Makefile
+	@sed -n '1,12p' Makefile
