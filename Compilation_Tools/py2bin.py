@@ -25,7 +25,7 @@ import ast, sys, struct
 
 # ---- doan khoi dong = start.S (csrci mstatus, I-cache, ILM/DLM, sp, gp, bss, .data) ----
 STARTUP = bytes.fromhex(
-    "7370043073e0a07cf32200fc93d2c200"   # csrci mstatus,8 ; csrsi mcache_ctl,1 ; csrr micm_cfg ; srli ; andi
+    "7370043073e0a17cf32200fc93d2c200"   # csrci mstatus,8 ; csrsi mcache_ctl,3 (IC_EN+DC_EN) ; csrr micm_cfg ; srli ; andi
     "93f2720063870200b70200a085027390"   # andi ; beqz ; lui 0xA0000 ; addi 1 ; csrw milmb
     "027cf32210fc93d2c20093f272006387"   # csrr mdcm_cfg ; srli ; andi ; beqz
     "0200b70220a085027390127c97012020"   # lui 0xA0200 ; addi 1 ; csrw mdlmb ; auipc gp
