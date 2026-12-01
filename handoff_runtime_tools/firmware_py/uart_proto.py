@@ -39,6 +39,13 @@ def uart_getc():
         pass
     return mem32[THR] & 0xFF
 
+def uart_getc_to(ms):
+    t = ticks_ms()
+    while (mem32[LSR] & 0x01) == 0:
+        if ticks_ms() - t >= ms:
+            return -1
+    return mem32[THR] & 0xFF
+
 def uart_putn(v):
     if v >= 10:
         uart_putn(v // 10)
@@ -112,23 +119,31 @@ def recv_packet(buf):
                 if b != 0xAA:
                     state = 0
     crc = 0xFFFF
-    cmd = uart_getc()
+    cmd = uart_getc_to(500)
+    if slt(cmd, 0):
+        return 3
     crc = crc16_byte(crc, cmd)
     mem8[buf] = cmd
     n = 0
     for k in range(4):
-        b = uart_getc()
+        b = uart_getc_to(500)
+        if slt(b, 0):
+            return 3
         crc = crc16_byte(crc, b)
         n = n | (b << (k << 3))
     mem32[buf + 4] = n
     if n > MAXLEN:
         return 2
     for i in range(n):
-        b = uart_getc()
+        b = uart_getc_to(500)
+        if slt(b, 0):
+            return 3
         mem8[buf + 8 + i] = b
         crc = crc16_byte(crc, b)
-    lo = uart_getc()
-    hi = uart_getc()
+    lo = uart_getc_to(500)
+    hi = uart_getc_to(500)
+    if slt(lo, 0) or slt(hi, 0):
+        return 3
     if (lo | (hi << 8)) != crc:
         return 1
     return 0
