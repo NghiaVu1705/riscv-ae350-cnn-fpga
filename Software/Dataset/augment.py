@@ -454,6 +454,89 @@ def export_real_eval_npz(data_root: Path, out: Path) -> Dict[str, int]:
     return counts
 
 
+def export_plate_cam_eval(
+    data_root: Path,
+    out: Path,
+    seed: int = 7,
+    scales: Tuple[float, ...] = (0.15, 0.25, 0.35),
+    sevs: Tuple[float, ...] = (0.0, 0.8),
+) -> Dict[str, dict]:
+    """Xuất val_cam (fold 1) & test_cam (fold 0) dạng khung 4:3 (320×240) khớp camera DVP thật.
+
+    Tránh bẫy resize trực tiếp ảnh điện thoại dọc 3:4/9:16 về 160×128 (làm dẹt biển 2,5x).
+    """
+    plates = load_plate(data_root)
+    acfg = AugCfg(seed=seed)
+    summary: Dict[str, dict] = {}
+    for split_name, fold_id in (("val_cam", 1), ("test_cam", 0)):
+        sub = sorted([p for p in plates if p.fold == fold_id and p.boxes], key=lambda p: p.stem)
+        sdir = out / "plate" / split_name
+        if sdir.exists():
+            shutil.rmtree(sdir)
+        (sdir / "images").mkdir(parents=True, exist_ok=True)
+        (sdir / "labels").mkdir(parents=True, exist_ok=True)
+        clean_list: List[str] = []
+        cam_list: List[str] = []
+        rows: List[tuple] = []
+        idx_map = {"clean": 0, "cam": 0}
+
+        for p in sub:
+            src = Source(p.path)
+            rects = [rect_from_norm(b, src.W, src.H) for b in p.boxes]
+            groups = group_rects(rects)
+            for gi in range(len(groups)):
+                for f in scales:
+                    v = C.fixed_view(src.W, src.H, rects, groups, gi, f)
+                    if v is None or not v.kept:
+                        continue
+                    clean = C.render_view(src, v, None, 0.0)
+                    boxes = v.boxes_norm()
+                    for sev in sevs:
+                        if sev <= 0:
+                            frame, tag = clean, "clean"
+                        else:
+                            g = degrade_gated(
+                                clean,
+                                [v.rects_frame[i] for i in v.kept],
+                                sev,
+                                seed,
+                                ("cameval", p.stem, gi, f),
+                                acfg,
+                            )
+                            if g is None:
+                                continue
+                            frame, tag = g[0], "cam"
+                        idx = idx_map[tag]
+                        idx_map[tag] += 1
+                        fname = f"{tag}_{idx:05d}"
+                        cv2.imwrite(
+                            str(sdir / "images" / f"{fname}.jpg"),
+                            frame,
+                            [cv2.IMWRITE_JPEG_QUALITY, 95],
+                        )
+                        (sdir / "labels" / f"{fname}.txt").write_text(
+                            "".join("0 %.6f %.6f %.6f %.6f\n" % b for b in boxes)
+                        )
+                        rel = f"images/{fname}.jpg"
+                        if tag == "clean":
+                            clean_list.append(rel)
+                        else:
+                            cam_list.append(rel)
+                        rows.append((fname, tag, p.stem, p.fold, p.session or p.stem, round(v.f, 4), sev, len(boxes)))
+
+        (sdir / "clean.txt").write_text("".join(f"{r}\n" for r in clean_list))
+        (sdir / "cam.txt").write_text("".join(f"{r}\n" for r in cam_list))
+        (sdir / "manifest.tsv").write_text(
+            "id\ttag\tsrc_stem\tfold\tsession\tf\tsev\tn_boxes\n"
+            + "".join("\t".join(str(x) for x in r) + "\n" for r in rows)
+        )
+        (sdir / "dataset.yaml").write_text(
+            "path: .\nval: clean.txt\ntest: cam.txt\nnc: 1\nnames:\n  - plate\n"
+        )
+        summary[split_name] = {"clean": len(clean_list), "cam": len(cam_list)}
+    return summary
+
+
 def run(data_root: Path, out: Path, folds: List[int], cfg: AugCfg, workers: int,
         preview: int, overwrite: bool, do_plate: bool = True, do_ocr: bool = True,
         only_stems=None, quiet: bool = False) -> dict:
@@ -582,6 +665,8 @@ def run(data_root: Path, out: Path, folds: List[int], cfg: AugCfg, workers: int,
         f"Dữ liệu tăng cường ({VERSION}) — tạo bởi Software/Dataset/augment.py\n"
         f"Nguồn: ảnh thật fold {folds}. Seed {cfg.seed} (chạy lại ra đúng từng điểm ảnh).\n"
         "plate/               khung 320x240 + nhãn YOLO (0 cx cy w h) cho PlateNet-T\n"
+        "plate/val_cam/       khung 4:3 (320x240) dựng từ fold 1 (clean.txt + cam.txt)\n"
+        "plate/test_cam/      khung 4:3 (320x240) dựng từ fold 0 (clean.txt + cam.txt)\n"
         "ocr/rois/            crop biển 160x48 xám cho PlateOCR_CTC (1 dòng & 2 dòng)\n"
         "ocr/plates_ctc.npz   x[N,48,160] uint8, text[N], fold[N] — nạp thẳng train CTC\n"
         "ocr/*_real_160x48.npz ảnh crop thật nguyên bản chia theo train/val/test\n"
@@ -610,18 +695,27 @@ def main() -> None:
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--no-plate", action="store_true")
     ap.add_argument("--no-ocr", action="store_true")
+    ap.add_argument("--only-cam-eval", action="store_true", help="chỉ tạo/cập nhật plate/{val_cam,test_cam}")
     a = ap.parse_args()
+    out = a.out or (a.data / "Aug")
+    if a.only_cam_eval:
+        cam_cnts = export_plate_cam_eval(a.data, out)
+        print(f"[cam_eval] {cam_cnts}")
+        return
     cfg = AugCfg(seed=a.seed, target=a.target, ocr_target=a.ocr_target, neg_frac=a.neg_frac,
                  sev_lo=a.sev_lo, sev_hi=a.sev_hi, splitter=a.splitter, cut_tiles=a.cut_tiles,
                  h_min=a.h_min, h_max=a.h_max)
-    out = a.out or (a.data / "Aug")
     rep = run(a.data, out, parse_folds(a.folds), cfg, a.workers, a.preview, a.overwrite,
               do_plate=not a.no_plate, do_ocr=not a.no_ocr)
+    if not a.no_plate:
+        cam_cnts = export_plate_cam_eval(a.data, out)
+        rep["frames"]["cam_eval"] = cam_cnts
+        print(f"[cam_eval] {cam_cnts}")
     if not a.no_ocr:
         real_cnts = export_real_eval_npz(a.data, out)
         rep["ocr"]["real_160x48"] = real_cnts
-        (out / "_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2))
         print(f"[real_160x48] train={real_cnts['train']} · val={real_cnts['val']} · test={real_cnts['test']}")
+    (out / "_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=2))
     print("\n=== TÓM TẮT ===")
     print(json.dumps({k: rep[k] for k in ("seconds", "frames", "ocr")}, ensure_ascii=False, indent=1))
     if rep["qa"]["problems"]:

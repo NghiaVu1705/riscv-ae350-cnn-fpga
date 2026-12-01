@@ -18,4 +18,12 @@ set_clock_groups -asynchronous -group [get_clocks {ddr3_sysclk}] -group [get_clo
 set_clock_groups -exclusive -group [get_clocks {ddr3_memory_clk}] -group [get_clocks {ddr3_clkin}]
 set_clock_groups -exclusive -group [get_clocks {clk50m}] -group [get_clocks {ddr3_sysclk}]
 set_clock_groups -asynchronous -group [get_clocks {flash_spi_clk_iobuf}] -group [get_clocks {flash_sysclk}]
+
+// ============ OV5640 Camera (720p30 ~85 MHz PCLK) & HDMI 720p60 (74.17 MHz / 370.83 MHz) ============
+create_generated_clock -name tmds_serial_clk -source [get_ports {CLK}] -master_clock clk50m -divide_by 12 -multiply_by 89 [get_pins {u_lpr_video_hdmi/u_tmds_cam_pll/PLL_inst/CLKOUT0}]
+create_generated_clock -name hdmi_video_clk  -source [get_ports {CLK}] -master_clock clk50m -divide_by 60 -multiply_by 89 [get_pins {u_lpr_video_hdmi/u_tmds_cam_pll/PLL_inst/CLKOUT1}]
+create_generated_clock -name cmos_xclk_gen   -source [get_ports {CLK}] -master_clock clk50m -divide_by 184 -multiply_by 89 [get_pins {u_lpr_video_hdmi/u_tmds_cam_pll/PLL_inst/CLKOUT2}]
+create_clock -name cmos_pclk -period 11.76 -waveform {0 5.88} [get_ports {cmos_pclk}]
+
+set_clock_groups -asynchronous -group [get_clocks {ae350_ddr_clk}] -group [get_clocks {hdmi_video_clk tmds_serial_clk}] -group [get_clocks {cmos_pclk}] -group [get_clocks {clk50m}]
 set_operating_conditions -grade c -model slow -speed 2 -setup -hold

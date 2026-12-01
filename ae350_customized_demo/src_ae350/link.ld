@@ -14,7 +14,7 @@ ENTRY(_start)
 MEMORY
 {
     FLASH (rx)  : ORIGIN = 0x80000000, LENGTH = 256K
-    DLM   (rwx) : ORIGIN = 0xA0200000, LENGTH = 8K
+    DLM   (rwx) : ORIGIN = 0xA0200000, LENGTH = 64K
 }
 
 SECTIONS

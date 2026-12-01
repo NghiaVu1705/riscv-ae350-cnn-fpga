@@ -6,6 +6,25 @@
     <Device name="GW5AST-138B" pn="GW5AST-LV138FPG676AC1/I0">gw5ast138b-007</Device>
     <FileList>
         <File path="src/ae350_customized_demo.v" type="file.verilog" enable="1"/>
+        <File path="src/lpr_accel/ahb64_interconnect_2s.v" type="file.verilog" enable="1"/>
+        <File path="src/lpr_accel/lpr_cnn_mems.v" type="file.verilog" enable="1"/>
+        <File path="src/lpr_accel/lpr_cnn_pe_array.v" type="file.verilog" enable="1"/>
+        <File path="src/lpr_accel/lpr_cnn_requant.v" type="file.verilog" enable="1"/>
+        <File path="src/lpr_accel/lpr_cnn_core.v" type="file.verilog" enable="1"/>
+        <File path="src/lpr_accel/lpr_cnn_accel_top.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/tmds_cam_pll.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/dvi_tx/DVI_TX_Top.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/i2c_master/timescale.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/i2c_master/i2c_master_defines.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/i2c_master/i2c_master_bit_ctrl.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/i2c_master/i2c_master_byte_ctrl.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/i2c_master/i2c_master_top.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/ov5640_cfg.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/lut_ov5640_rgb565_1280_720.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/lpr_video_fb.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/lpr_cam_capture.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/lpr_hdmi_osd.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/lpr_video_hdmi_top.v" type="file.verilog" enable="1"/>
         <File path="src/ddr3_memory/ddr3_memory_interface/ddr3_memory_interface.v" type="file.verilog" enable="1"/>
         <File path="src/ddr3_memory/ddr3_memory_rdfifo/ddr3_memory_rdfifo.v" type="file.verilog" enable="1"/>
         <File path="src/ddr3_memory/ddr3_memory_wrfifo/ddr3_memory_wrfifo.v" type="file.verilog" enable="1"/>

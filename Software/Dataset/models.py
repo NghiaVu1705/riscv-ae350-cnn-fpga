@@ -1,15 +1,22 @@
-"""PlateNet-T và PlateOCR_CTC (PyTorch) — khớp bộ tăng tốc CNN 16×9 PE trên FPGA.
+"""PlateNet-T+ và PlateOCR_CTC (PyTorch) — tối ưu cho bộ tăng tốc CNN 16×9 PE trên FPGA.
 
-PlateNet-T    vào 160×128×1 xám -> 4 khối [conv3×3 + ReLU + maxpool2] (8,16,32,32) -> head conv3×3
-              -> lưới 10×8×5 (obj,x,y,w,h). 16.581 tham số.
+Cả hai mô hình đều chuẩn hoá đầu vào theo cùng quy ước int8 không mất mát:
+    x_q = int8(u8 ^ 0x80) = u8 - 128   ([-128, +127])
+    x_f = x_q / 128.0                  ([-1.0, +0.9921875])
+
+PlateNet-T+   vào 160×128×1 xám -> 4 khối [Conv3×3 SAME + BN + ReLU + MaxPool2] (8,16,32,48)
+              -> Conv3×3 SAME + BN + ReLU (48) -> Head Conv3×3 SAME (5)
+              -> lưới 10×8×5 (obj, x, y, w, h). 42.845 tham số (~42,8 KB int8 sau fuse_bn,
+              fmap đỉnh 40.960 B ≤ 41 KB ping-pong BSRAM).
               giải mã: obj=σ(t0)  cx=(gx+σ(t1))·16  cy=(gy+σ(t2))·16  w=32·exp(t3)  h=12·exp(t4)
-              loss   : BCE(obj)·(1+7·obj) + 2·[(σ(t1,2)−offset)² + (t3,4 − log(w/32, h/12))²] trên ô dương
-PlateOCR_CTC  vào 160×48×1 xám (chuẩn hoá [-1, 1] qua (x/127.5 - 1)) -> 2 khối [conv3×3 + BN + ReLU + maxpool2]
-              (16, 32) -> 4 khối conv3×3 VALID + BN + ReLU (64) -> conv3×3 VALID 64→64
-              -> [B, 64, 2, 30] -> tách 32 kênh hàng trên + 32 kênh hàng dưới -> [60, B, 32] (T=60 bước CTC).
-              171.312 tham số (~171 KB int8 sau khi gộp BN vào Conv; fmap đỉnh 30,7 KB ≤ 41 KB ping-pong;
-              chạy 100% trên RTL bộ tăng tốc CNN 16×9 PE Slide 8 mà không cần sửa RTL).
-CharNet-T     giữ lại cho tương thích ngược (24×24 -> 31 lớp, 41.183 tham số).
+
+PlateOCR_CTC  vào 160×48×1 xám -> 2 khối [Conv3×3 SAME + BN + ReLU + MaxPool2] (16, 32)
+              -> 4 khối [Conv3×3 VALID + BN + ReLU] (64,64,64,64) -> Head Conv3×3 VALID (64)
+              -> [B, 64, 2, 30] -> tách 32 kênh hàng trên + 32 kênh hàng dưới -> [60, B, 32] (T=60).
+              171.312 tham số (~169,5 KB int8 sau fuse_bn, fmap đỉnh 30.720 B ≤ 41 KB).
+
+Tổng trọng số + tham số lượng tử cả 2 mạng ≈ 212 KB — nằm gọn ĐỒNG THỜI trong 256 KB Weight BSRAM
+của FPGA GW5AST-138B (không cần nạp lại trọng số giữa Detection và OCR).
 """
 from __future__ import annotations
 
@@ -25,23 +32,83 @@ from torch.nn.utils.fusion import fuse_conv_bn_eval
 
 from common import ALPHABET, CLASS_OF, CTC_BLANK, N_CTC_CLASS, OCR_H, OCR_T, OCR_W
 
-IN_W, IN_H = 160, 128            # đầu vào PlateNet-T
+IN_W, IN_H = 160, 128            # đầu vào PlateNet-T+
 GRID_W, GRID_H, CELL = 10, 8, 16
 ANCHOR_W, ANCHOR_H = 32.0, 12.0
 
 
+def _fuse_sequential_conv_bn(seq: nn.Sequential) -> nn.Sequential:
+    """Gộp 100% Conv2d + BatchNorm2d và loại bỏ Dropout cho suy luận phần cứng FPGA."""
+    net_copy = copy.deepcopy(seq).eval()
+    mods = list(net_copy.children())
+    fused: List[nn.Module] = []
+    i = 0
+    while i < len(mods):
+        m = mods[i]
+        if isinstance(m, (nn.Dropout, nn.Dropout2d)):
+            i += 1
+            continue
+        if (
+            isinstance(m, nn.Conv2d)
+            and i + 1 < len(mods)
+            and isinstance(mods[i + 1], nn.BatchNorm2d)
+        ):
+            fused.append(fuse_conv_bn_eval(m, mods[i + 1]))
+            i += 2
+        else:
+            fused.append(m)
+            i += 1
+    return nn.Sequential(*fused).eval()
+
+
+def norm_u8_to_signed(x_u8: torch.Tensor) -> torch.Tensor:
+    """Chuẩn hoá u8 [0..255] -> (u8 - 128) / 128.0 khớp chính xác int8 (u8 ^ 0x80) trên FPGA."""
+    return (x_u8.float() - 128.0) * (1.0 / 128.0)
+
+
 class PlateNetT(nn.Module):
-    def __init__(self):
+    """PlateNet-T+ (6 tầng Conv3×3 SAME, ~42,8 KB int8, peak fmap 40,96 KB)."""
+
+    def __init__(self, drop: float = 0.0):
         super().__init__()
-        ch = [1, 8, 16, 32, 32]
-        layers: List[nn.Module] = []
-        for a, b in zip(ch[:-1], ch[1:]):
-            layers += [nn.Conv2d(a, b, 3, padding=1), nn.ReLU(inplace=True), nn.MaxPool2d(2)]
-        self.features = nn.Sequential(*layers)
-        self.head = nn.Conv2d(32, 5, 3, padding=1)
+        self.net = nn.Sequential(
+            # L0: 160x128x1 -> 80x64x8 (40.960 B)
+            nn.Conv2d(1, 8, 3, padding=1, bias=False),
+            nn.BatchNorm2d(8),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2),
+            # L1: 80x64x8 -> 40x32x16 (20.480 B)
+            nn.Conv2d(8, 16, 3, padding=1, bias=False),
+            nn.BatchNorm2d(16),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2),
+            # L2: 40x32x16 -> 20x16x32 (10.240 B)
+            nn.Conv2d(16, 32, 3, padding=1, bias=False),
+            nn.BatchNorm2d(32),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2),
+            # L3: 20x16x32 -> 10x8x48 (3.840 B)
+            nn.Conv2d(32, 48, 3, padding=1, bias=False),
+            nn.BatchNorm2d(48),
+            nn.ReLU(inplace=True),
+            nn.MaxPool2d(2),
+            # L4: 10x8x48 -> 10x8x48 (3.840 B) — tinh chỉnh ngữ cảnh
+            nn.Conv2d(48, 48, 3, padding=1, bias=False),
+            nn.BatchNorm2d(48),
+            nn.ReLU(inplace=True),
+            nn.Dropout2d(drop) if drop > 0 else nn.Identity(),
+            # L5: Head 10x8x48 -> 10x8x5 (400 B, signed)
+            nn.Conv2d(48, 5, 3, padding=1),
+        )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:     # [B,1,128,160] -> [B,5,8,10]
-        return self.head(self.features(x))
+        return self.net(x)
+
+    @torch.no_grad()
+    def fuse_bn(self) -> nn.Sequential:
+        """Trả bản suy luận thuần Conv2d + ReLU + MaxPool2d (loại bỏ BN/Dropout/Identity)."""
+        seq = _fuse_sequential_conv_bn(self.net)
+        return nn.Sequential(*[m for m in seq if not isinstance(m, nn.Identity)]).eval()
 
 
 class PlateOCR_CTC(nn.Module):
@@ -49,11 +116,9 @@ class PlateOCR_CTC(nn.Module):
 
     Tương thích 100% RTL tăng tốc CNN 16×9 PE (Conv 3×3 SAME/VALID + ReLU + MaxPool 2×2, W≤160,
     BatchNorm2d gộp hết vào weights+bias Conv khi xuất int8 qua `fuse_bn()`).
-    Đầu đọc split-channel (32 kênh đầu ở y=0 + 32 kênh sau ở y=1) giúp tách bạch hàng trên/dưới
-    của biển 2 dòng và tránh bắn nhầm ở biển 1 dòng mà không thêm bất kỳ phần cứng nào.
     """
 
-    def __init__(self, n_class: int = N_CTC_CLASS):
+    def __init__(self, n_class: int = N_CTC_CLASS, drop: float = 0.08):
         super().__init__()
         self.n_class = n_class
         self.net = nn.Sequential(
@@ -61,7 +126,9 @@ class PlateOCR_CTC(nn.Module):
             nn.Conv2d(16, 32, 3, padding=1, bias=False), nn.BatchNorm2d(32), nn.ReLU(inplace=True), nn.MaxPool2d(2),
             nn.Conv2d(32, 64, 3, padding=0, bias=False), nn.BatchNorm2d(64), nn.ReLU(inplace=True),
             nn.Conv2d(64, 64, 3, padding=0, bias=False), nn.BatchNorm2d(64), nn.ReLU(inplace=True),
+            nn.Dropout2d(drop) if drop > 0 else nn.Identity(),
             nn.Conv2d(64, 64, 3, padding=0, bias=False), nn.BatchNorm2d(64), nn.ReLU(inplace=True),
+            nn.Dropout2d(drop) if drop > 0 else nn.Identity(),
             nn.Conv2d(64, 64, 3, padding=0, bias=False), nn.BatchNorm2d(64), nn.ReLU(inplace=True),
             nn.Conv2d(64, 2 * n_class, 3, padding=0),
         )
@@ -79,46 +146,61 @@ class PlateOCR_CTC(nn.Module):
     @torch.no_grad()
     def fuse_bn(self) -> nn.Sequential:
         """Trả bản suy luận thuần Conv2d + ReLU + MaxPool2d (gộp 100% BatchNorm2d cho FPGA)."""
-        net_copy = copy.deepcopy(self.net).eval()
-        mods = list(net_copy.children())
-        fused: List[nn.Module] = []
-        i = 0
-        while i < len(mods):
-            if (
-                isinstance(mods[i], nn.Conv2d)
-                and i + 1 < len(mods)
-                and isinstance(mods[i + 1], nn.BatchNorm2d)
-            ):
-                fused.append(fuse_conv_bn_eval(mods[i], mods[i + 1]))
-                i += 2
-            else:
-                fused.append(mods[i])
-                i += 1
-        return nn.Sequential(*fused).eval()
+        seq = _fuse_sequential_conv_bn(self.net)
+        return nn.Sequential(*[m for m in seq if not isinstance(m, nn.Identity)]).eval()
 
 
 def ocr_preprocess(x_u8: torch.Tensor, aug: bool = False) -> torch.Tensor:
-    """Chuyển ảnh xám [B,H,W] (hoặc [B,1,H,W]) 0..255 -> [-1, 1]; tuỳ chọn jitter quang học & dịch nhẹ."""
-    xf = x_u8.float().div(127.5).sub(1.0)
+    """Chuyển ảnh xám [B,H,W] (hoặc [B,1,H,W]) 0..255 -> (u8 - 128)/128; tuỳ chọn tăng cường online."""
+    xf = norm_u8_to_signed(x_u8)
     if xf.ndim == 3:
         xf = xf.unsqueeze(1)
     if aug and xf.shape[0] > 0:
         B, _, H, W = xf.shape
-        gain = torch.empty((B, 1, 1, 1), device=xf.device, dtype=xf.dtype).uniform_(0.70, 1.30)
-        bias = torch.empty((B, 1, 1, 1), device=xf.device, dtype=xf.dtype).uniform_(-0.30, 0.25)
-        xf = (xf * gain + bias).clamp(-1.0, 1.0)
-        px, py = 3, 2
-        pad_x = F.pad(xf, (px, px, py, py), mode="replicate")
-        sx = torch.randint(0, 2 * px + 1, (B, 1, 1, 1), device=xf.device)
-        sy = torch.randint(0, 2 * py + 1, (B, 1, 1, 1), device=xf.device)
-        yy = torch.arange(H, device=xf.device).view(1, 1, H, 1) + sy
-        xx = torch.arange(W, device=xf.device).view(1, 1, 1, W) + sx
-        b_idx = torch.arange(B, device=xf.device).view(B, 1, 1, 1)
-        xf = pad_x[b_idx, 0, yy, xx]
+        dev = xf.device
+        # Biến đổi hình học nhẹ (xoay ±5°, co dãn 0.90..1.06, trượt ngang/dọc ±4%) bằng affine_grid
+        ang = torch.empty(B, device=dev).uniform_(-0.09, 0.09)
+        sx = torch.empty(B, device=dev).uniform_(0.92, 1.08)
+        sy = torch.empty(B, device=dev).uniform_(0.90, 1.08)
+        sh = torch.empty(B, device=dev).uniform_(-0.06, 0.06)
+        tx = torch.empty(B, device=dev).uniform_(-0.04, 0.04)
+        ty = torch.empty(B, device=dev).uniform_(-0.05, 0.05)
+        ca, sa = torch.cos(ang), torch.sin(ang)
+        theta = torch.zeros((B, 2, 3), device=dev, dtype=xf.dtype)
+        theta[:, 0, 0] = (ca / sx)
+        theta[:, 0, 1] = (-sa / sx) + sh
+        theta[:, 0, 2] = tx
+        theta[:, 1, 0] = (sa / sy)
+        theta[:, 1, 1] = (ca / sy)
+        theta[:, 1, 2] = ty
+        grid = F.affine_grid(theta, xf.size(), align_corners=False)
+        xf = F.grid_sample(xf, grid, mode="bilinear", padding_mode="border", align_corners=False)
+
+        # Mờ quang học nhẹ ngẫu nhiên (30% mẫu)
+        blur_mask = (torch.rand((B, 1, 1, 1), device=dev) < 0.25).float()
+        if float(blur_mask.sum()) > 0:
+            blurred = F.avg_pool2d(F.pad(xf, (1, 1, 1, 1), mode="replicate"), 3, stride=1)
+            xf = xf * (1.0 - blur_mask) + blurred * blur_mask
+
+        # Quang học: độ lợi, lệch sáng, nhiễu cảm biến nhẹ
+        gain = torch.empty((B, 1, 1, 1), device=dev).uniform_(0.68, 1.32)
+        bias = torch.empty((B, 1, 1, 1), device=dev).uniform_(-0.28, 0.28)
+        noise = torch.randn_like(xf) * torch.empty((B, 1, 1, 1), device=dev).uniform_(0.0, 0.05)
+        xf = (xf * gain + bias + noise).clamp(-1.0, 127.0 / 128.0)
+    return xf
+
+
+def plate_preprocess(x_u8: torch.Tensor) -> torch.Tensor:
+    """Chuyển khung xám 160×128 uint8 -> (u8 - 128)/128.0 khớp 1-1 với FPGA."""
+    xf = norm_u8_to_signed(x_u8)
+    if xf.ndim == 3:
+        xf = xf.unsqueeze(1)
     return xf
 
 
 class CharNetT(nn.Module):
+    """Giữ lại cho tương thích ngược (24×24 -> 31 lớp)."""
+
     def __init__(self, n_class: int = 31):
         super().__init__()
         self.net = nn.Sequential(
@@ -127,7 +209,7 @@ class CharNetT(nn.Module):
             nn.Conv2d(32, 64, 3, padding=1), nn.ReLU(inplace=True), nn.MaxPool2d(2),
             nn.Conv2d(64, n_class, 3, padding=0))
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:     # [B,1,24,24] -> [B,31]
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
         return self.net(x).flatten(1)
 
 
@@ -144,30 +226,74 @@ def plate_targets(boxes: Sequence[Sequence[Tuple[float, float, float, float]]]):
     area = np.zeros((B, GRID_H, GRID_W), np.float32)
     for b, bl in enumerate(boxes):
         for cx, cy, w, h in bl:
-            cxp, cyp, wp, hp = cx * IN_W, cy * IN_H, max(w * IN_W, 1.0), max(h * IN_H, 1.0)
-            gx, gy = min(GRID_W - 1, int(cxp // CELL)), min(GRID_H - 1, int(cyp // CELL))
-            if obj[b, gy, gx] and area[b, gy, gx] >= wp * hp:       # 2 box chung ô: giữ box to
+            cxp, cyp = cx * IN_W, cy * IN_H
+            wp, hp = max(w * IN_W, 2.0), max(h * IN_H, 2.0)
+            gx = min(GRID_W - 1, max(0, int(cxp // CELL)))
+            gy = min(GRID_H - 1, max(0, int(cyp // CELL)))
+            if obj[b, gy, gx] and area[b, gy, gx] >= wp * hp:
                 continue
             obj[b, gy, gx] = 1.0
             area[b, gy, gx] = wp * hp
-            box[b, :, gy, gx] = (cxp / CELL - gx, cyp / CELL - gy,
-                                 math.log(wp / ANCHOR_W), math.log(hp / ANCHOR_H))
+            box[b, :, gy, gx] = (
+                cxp / CELL - gx,
+                cyp / CELL - gy,
+                math.log(wp / ANCHOR_W),
+                math.log(hp / ANCHOR_H),
+            )
     return torch.from_numpy(obj), torch.from_numpy(box)
 
 
+def _giou_xywh(p_cx, p_cy, p_w, p_h, t_cx, t_cy, t_w, t_h) -> torch.Tensor:
+    px1, py1, px2, py2 = p_cx - p_w * 0.5, p_cy - p_h * 0.5, p_cx + p_w * 0.5, p_cy + p_h * 0.5
+    tx1, ty1, tx2, ty2 = t_cx - t_w * 0.5, t_cy - t_h * 0.5, t_cx + t_w * 0.5, t_cy + t_h * 0.5
+    ix1, iy1 = torch.maximum(px1, tx1), torch.maximum(py1, ty1)
+    ix2, iy2 = torch.minimum(px2, tx2), torch.minimum(py2, ty2)
+    inter = (ix2 - ix1).clamp(min=0.0) * (iy2 - iy1).clamp(min=0.0)
+    area_p = (p_w * p_h).clamp(min=1e-6)
+    area_t = (t_w * t_h).clamp(min=1e-6)
+    union = (area_p + area_t - inter).clamp(min=1e-6)
+    iou = inter / union
+    cx1, cy1 = torch.minimum(px1, tx1), torch.minimum(py1, ty1)
+    cx2, cy2 = torch.maximum(px2, tx2), torch.maximum(py2, ty2)
+    c_area = ((cx2 - cx1).clamp(min=0.0) * (cy2 - cy1).clamp(min=0.0)).clamp(min=1e-6)
+    return iou - (c_area - union) / c_area
+
+
 def plate_loss(pred: torch.Tensor, obj_t: torch.Tensor, box_t: torch.Tensor) -> torch.Tensor:
+    """Focal-weighted BCE objectness + SmoothL1 + GIoU box loss."""
     B = pred.shape[0]
-    bce = F.binary_cross_entropy_with_logits(pred[:, 0], obj_t, reduction="none") * (1 + 7 * obj_t)
+    logits_obj = pred[:, 0]
+    p_obj = torch.sigmoid(logits_obj)
+    pt = torch.where(obj_t > 0.5, p_obj, 1.0 - p_obj)
+    focal_w = ((1.0 - pt) ** 1.5) * (1.0 + 7.0 * obj_t)
+    bce = F.binary_cross_entropy_with_logits(logits_obj, obj_t, reduction="none") * focal_w
     loss_obj = bce.sum() / B
+
     pos = obj_t > 0.5
     if not bool(pos.any()):
         return loss_obj
-    sx, sy = torch.sigmoid(pred[:, 1])[pos], torch.sigmoid(pred[:, 2])[pos]
-    tw, th = pred[:, 3][pos], pred[:, 4][pos]
+
+    sx = torch.sigmoid(pred[:, 1])[pos]
+    sy = torch.sigmoid(pred[:, 2])[pos]
+    tw = pred[:, 3][pos].clamp(-3.0, 3.0)
+    th = pred[:, 4][pos].clamp(-3.0, 3.0)
     t = box_t.permute(0, 2, 3, 1)[pos]                   # [P,4]
-    loss_box = ((sx - t[:, 0]) ** 2 + (sy - t[:, 1]) ** 2 +
-                (tw - t[:, 2]) ** 2 + (th - t[:, 3]) ** 2).sum() / B
-    return loss_obj + 2.0 * loss_box
+
+    l_reg = (
+        F.smooth_l1_loss(sx, t[:, 0], beta=0.1, reduction="sum")
+        + F.smooth_l1_loss(sy, t[:, 1], beta=0.1, reduction="sum")
+        + F.smooth_l1_loss(tw, t[:, 2], beta=0.1, reduction="sum")
+        + F.smooth_l1_loss(th, t[:, 3], beta=0.1, reduction="sum")
+    ) / B
+
+    # GIoU trong không gian điểm ảnh tương đối ô lưới
+    p_cx, p_cy = sx * CELL, sy * CELL
+    p_w, p_h = ANCHOR_W * torch.exp(tw), ANCHOR_H * torch.exp(th)
+    t_cx, t_cy = t[:, 0] * CELL, t[:, 1] * CELL
+    t_w, t_h = ANCHOR_W * torch.exp(t[:, 2]), ANCHOR_H * torch.exp(t[:, 3])
+    giou = _giou_xywh(p_cx, p_cy, p_w, p_h, t_cx, t_cy, t_w, t_h)
+    l_giou = (1.0 - giou).sum() / B
+    return loss_obj + 2.5 * l_reg + 2.5 * l_giou
 
 
 # ----------------------------------------------------------- CTC helpers ----
@@ -194,7 +320,7 @@ def ctc_loss(logits: torch.Tensor, targets: torch.Tensor,
 
 @torch.no_grad()
 def ctc_decode(logits: torch.Tensor) -> List[str]:
-    """Greedy CTC decode ([T, B, 32] -> List[str]) — khớp 1-1 với hàm @viper trên AE350."""
+    """Greedy CTC decode ([T, B, 32] -> List[str]) — khớp 1-1 với firmware AE350."""
     preds = logits.detach().argmax(dim=-1).cpu().numpy()   # [T, B]
     out: List[str] = []
     for b in range(preds.shape[1]):
@@ -238,7 +364,7 @@ def _iou(a: Tuple[float, float, float, float], b: Tuple[float, float, float, flo
 
 
 @torch.no_grad()
-def decode_plate(pred: torch.Tensor, thr: float = 0.5, nms_iou: float = 0.5):
+def decode_plate(pred: torch.Tensor, thr: float = 0.5, nms_iou: float = 0.45):
     """pred [B,5,8,10] -> mỗi ảnh: [(cx,cy,w,h,score)] toạ độ điểm ảnh 160×128, đã NMS."""
     p = pred.detach().float().cpu()
     obj = torch.sigmoid(p[:, 0])

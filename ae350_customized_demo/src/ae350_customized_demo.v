@@ -40,7 +40,27 @@ module ae350_customized_demo
     input TMS_IN,
     input TRST_IN,
     input TDI_IN,
-    output TDO_OUT
+    output TDO_OUT,
+    // OV5640 Camera (PMOD1 + PMOD2 on Tang Mega 138K Pro Dock)
+    inout        cmos_scl,
+    inout        cmos_sda,
+    input        cmos_vsync,
+    input        cmos_href,
+    input        cmos_pclk,
+    output       cmos_xclk,
+    input  [7:0] cmos_db,
+    output       cmos_rst_n,
+    output       cmos_pwdn,
+    output [2:0] i2c_sel,
+    // Dual HDMI TX (720p60 with live LPR OSD overlay)
+    output       tmds_clk_p_0,
+    output       tmds_clk_n_0,
+    output [2:0] tmds_d_p_0,
+    output [2:0] tmds_d_n_0,
+    output       tmds_clk_p_1,
+    output       tmds_clk_n_1,
+    output [2:0] tmds_d_p_1,
+    output [2:0] tmds_d_n_1
 );
 
 
@@ -115,19 +135,135 @@ key_debounce u_key_debounce_ae350
 );
 
 
-// DDR AHB signals
+// DDR AHB signals (Master from AE350 -> 2-Slave Interconnect)
 wire [63:0] DDR_HRDATA;
-wire DDR_HREADY;
-wire DDR_HRESP;
+wire        DDR_HREADY;
+wire        DDR_HRESP;
 wire [31:0] DDR_HADDR;
-wire [2:0] DDR_HBURST;
-wire [3:0] DDR_HPROT;
-wire [2:0] DDR_HSIZE;
-wire [1:0] DDR_HTRANS;
+wire [2:0]  DDR_HBURST;
+wire [3:0]  DDR_HPROT;
+wire [2:0]  DDR_HSIZE;
+wire [1:0]  DDR_HTRANS;
 wire [63:0] DDR_HWDATA;
-wire DDR_HWRITE;
-wire DDR_HCLK;
-wire DDR_HRSTN;
+wire        DDR_HWRITE;
+wire        DDR_HCLK;
+wire        DDR_HRSTN;
+
+// Slave 0: DDR3 (0x0000_0000 - 0x3FFF_FFFF)
+wire        s0_ddr_hsel;
+wire        s0_ddr_hready_in;
+wire [63:0] s0_ddr_hrdata;
+wire        s0_ddr_hready_out;
+wire [1:0]  s0_ddr_hresp;
+
+// Slave 1: LPR CNN Accelerator (0x4000_0000 - 0x4FFF_FFFF)
+wire        s1_cnn_hsel;
+wire        s1_cnn_hready_in;
+wire [63:0] s1_cnn_hrdata;
+wire        s1_cnn_hready_out;
+wire        s1_cnn_hresp;
+wire        cnn_busy;
+wire        cnn_done;
+
+ahb64_interconnect_2s u_ahb_ic
+(
+    .HCLK          (DDR_HCLK),
+    .HRESETN       (DDR_HRSTN),
+    .M_HADDR       (DDR_HADDR),
+    .M_HTRANS      (DDR_HTRANS),
+    .M_HWRITE      (DDR_HWRITE),
+    .M_HSIZE       (DDR_HSIZE),
+    .M_HBURST      (DDR_HBURST),
+    .M_HWDATA      (DDR_HWDATA),
+    .M_HRDATA      (DDR_HRDATA),
+    .M_HREADY      (DDR_HREADY),
+    .M_HRESP       (DDR_HRESP),
+    .S0_HSEL       (s0_ddr_hsel),
+    .S0_HREADY_IN  (s0_ddr_hready_in),
+    .S0_HRDATA     (s0_ddr_hrdata),
+    .S0_HREADY_OUT (s0_ddr_hready_out),
+    .S0_HRESP      (s0_ddr_hresp),
+    .S1_HSEL       (s1_cnn_hsel),
+    .S1_HREADY_IN  (s1_cnn_hready_in),
+    .S1_HRDATA     (s1_cnn_hrdata),
+    .S1_HREADY_OUT (s1_cnn_hready_out),
+    .S1_HRESP      (s1_cnn_hresp)
+);
+
+// LPR 16x9 PE INT8 CNN Accelerator @ 0x4000_0000 + Video/HDMI sideband (0x4008_0000)
+wire        vid_fb_req;
+wire        vid_reg_req;
+wire        vid_wr_fire;
+wire [16:0] vid_fb_addr;
+wire [7:0]  vid_reg_addr;
+wire [31:0] vid_wdata32;
+wire [31:0] vid_fb_rdata32;
+wire [31:0] vid_reg_rdata32;
+wire        cam_active;
+wire        tmds_lock;
+
+lpr_cnn_accel_top u_lpr_cnn_accel
+(
+    .HCLK            (DDR_HCLK),
+    .HRESETN         (DDR_HRSTN),
+    .HSEL            (s1_cnn_hsel),
+    .HREADY_IN       (s1_cnn_hready_in),
+    .HADDR           (DDR_HADDR),
+    .HTRANS          (DDR_HTRANS),
+    .HWRITE          (DDR_HWRITE),
+    .HSIZE           (DDR_HSIZE),
+    .HWDATA          (DDR_HWDATA),
+    .HRDATA          (s1_cnn_hrdata),
+    .HREADY_OUT      (s1_cnn_hready_out),
+    .HRESP           (s1_cnn_hresp),
+    .cnn_busy_o      (cnn_busy),
+    .cnn_done_o      (cnn_done),
+    .vid_fb_req_o    (vid_fb_req),
+    .vid_reg_req_o   (vid_reg_req),
+    .vid_wr_fire_o   (vid_wr_fire),
+    .vid_fb_addr_o   (vid_fb_addr),
+    .vid_reg_addr_o  (vid_reg_addr),
+    .vid_wdata32_o   (vid_wdata32),
+    .vid_fb_rdata32_i(vid_fb_rdata32),
+    .vid_reg_rdata32_i(vid_reg_rdata32)
+);
+
+// OV5640 PMOD1+PMOD2 Camera + 40-BSRAM 320x240 FB + Dual-HDMI 720p60 OSD
+lpr_video_hdmi_top u_lpr_video_hdmi
+(
+    .clk_50m         (CLK),
+    .rst_n           (ddr3_rstn),
+    .hclk            (DDR_HCLK),
+    .hresetn         (DDR_HRSTN),
+    .ahb_fb_req      (vid_fb_req),
+    .ahb_reg_req     (vid_reg_req),
+    .ahb_wr_fire     (vid_wr_fire),
+    .ahb_fb_addr     (vid_fb_addr),
+    .ahb_reg_addr    (vid_reg_addr),
+    .ahb_wdata32     (vid_wdata32),
+    .ahb_fb_rdata32  (vid_fb_rdata32),
+    .ahb_reg_rdata32 (vid_reg_rdata32),
+    .cmos_scl        (cmos_scl),
+    .cmos_sda        (cmos_sda),
+    .cmos_vsync      (cmos_vsync),
+    .cmos_href       (cmos_href),
+    .cmos_pclk       (cmos_pclk),
+    .cmos_xclk       (cmos_xclk),
+    .cmos_db         (cmos_db),
+    .cmos_rst_n      (cmos_rst_n),
+    .cmos_pwdn       (cmos_pwdn),
+    .i2c_sel         (i2c_sel),
+    .tmds_clk_p_0    (tmds_clk_p_0),
+    .tmds_clk_n_0    (tmds_clk_n_0),
+    .tmds_d_p_0      (tmds_d_p_0),
+    .tmds_d_n_0      (tmds_d_n_0),
+    .tmds_clk_p_1    (tmds_clk_p_1),
+    .tmds_clk_n_1    (tmds_clk_n_1),
+    .tmds_d_p_1      (tmds_d_p_1),
+    .tmds_d_n_1      (tmds_d_n_1),
+    .cam_active_o    (cam_active),
+    .tmds_lock_o     (tmds_lock)
+);
 
 
 // gw_ahb_ddr3_top instantiation
@@ -158,15 +294,17 @@ gw_ahb_ddr3_top u_gw_ahb_ddr3_top
     // AHB bus I/F
     .HCLK(DDR_HCLK),
     .HRESETN(DDR_HRSTN),
+    .HSEL(s0_ddr_hsel),
+    .HREADY_IN(s0_ddr_hready_in),
     .HADDR(DDR_HADDR),
     .HSIZE(DDR_HSIZE),
     .HWRITE(DDR_HWRITE),
     .HTRANS(DDR_HTRANS),
     .HBURST(DDR_HBURST),
     .HWDATA(DDR_HWDATA),
-    .HREADY_O(DDR_HREADY),
-    .HRESP(DDR_HRESP),
-    .HRDATA(DDR_HRDATA)
+    .HREADY_O(s0_ddr_hready_out),
+    .HRESP(s0_ddr_hresp),
+    .HRDATA(s0_ddr_hrdata)
 );
 
 

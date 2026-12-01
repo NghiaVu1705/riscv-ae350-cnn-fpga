@@ -20,7 +20,7 @@ TOOL   := py2bin.py
 ifdef FILE
 SRCS := $(FILE)
 else
-SRCS := $(filter-out $(TOOL),$(wildcard *.py))
+SRCS := $(filter-out $(TOOL) sim_rv32.py,$(wildcard *.py))
 endif
 BINS := $(patsubst %.py,$(OUT)/%.bin,$(notdir $(SRCS)))
 
@@ -48,7 +48,7 @@ $(OUT):
 	mkdir -p $(OUT)
 
 check:
-	@for f in $(OUT)/*.bin; do [ -f "$$f" ] && echo "$$f  $$(stat -c %s $$f) byte" && sha256sum $$f; done; true
+	@for f in $(OUT)/*.bin; do [ -f "$$f" ] && echo "$$f  $$(wc -c < $$f | tr -d ' ') byte" && shasum -a 256 "$$f"; done; true
 
 clean:
 	rm -rf $(OUT)

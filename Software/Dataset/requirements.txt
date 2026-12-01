@@ -2,3 +2,4 @@ numpy>=1.26
 opencv-python-headless>=4.9
 pillow>=10.1
 torch>=2.3
+pyserial>=3.5

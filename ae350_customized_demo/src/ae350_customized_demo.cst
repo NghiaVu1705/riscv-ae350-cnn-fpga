@@ -203,3 +203,64 @@ INS_LOC "u_Gowin_PLL_AE350/PLL_inst" PLL_R[0];
 //INS_LOC "u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_fifo/u_spi_rxfifo/gray_rd_ptr_7_s0" R54C134[3][B];
 //INS_LOC "u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_fifo/u_spi_rxfifo/gray_rd_ptr_0_s0" R53C131[3][B];
 INS_LOC "u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/fclkdiv" LEFTSIDE[4];
+
+// ============ OV5640 Camera (PMOD1 + PMOD2, proven from TangMega-138KPro-example/cam_hdmi) ============
+IO_LOC "cmos_scl" B24;
+IO_LOC "cmos_sda" C24;
+IO_LOC "cmos_vsync" D25;
+IO_LOC "cmos_href" L18;
+IO_LOC "cmos_pclk" B20;
+IO_LOC "cmos_xclk" H15;
+IO_LOC "cmos_rst_n" E25;
+IO_LOC "cmos_pwdn" L17;
+IO_LOC "cmos_db[0]" B19;
+IO_LOC "cmos_db[1]" A17;
+IO_LOC "cmos_db[2]" A18;
+IO_LOC "cmos_db[3]" A19;
+IO_LOC "cmos_db[4]" A20;
+IO_LOC "cmos_db[5]" B21;
+IO_LOC "cmos_db[6]" C21;
+IO_LOC "cmos_db[7]" H14;
+
+// Note: Do NOT enable OPEN_DRAIN on cmos_scl/cmos_sda (breaks ACK/stretch input path on GW5AST-138B)
+IO_PORT "cmos_scl" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_PORT "cmos_sda" IO_TYPE=LVCMOS33 PULL_MODE=UP BANK_VCCIO=3.3;
+IO_PORT "cmos_vsync" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_href" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_pclk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_xclk" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_rst_n" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_pwdn" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_db[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_db[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_db[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_db[3]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_db[4]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_db[5]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_db[6]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "cmos_db[7]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+
+IO_LOC "i2c_sel[0]" N19;
+IO_LOC "i2c_sel[1]" P19;
+IO_LOC "i2c_sel[2]" P26;
+IO_PORT "i2c_sel[0]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "i2c_sel[1]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+IO_PORT "i2c_sel[2]" IO_TYPE=LVCMOS33 PULL_MODE=NONE BANK_VCCIO=3.3;
+
+// ============ Dual HDMI TX (Tang Mega 138K Pro Dock HDMI0 + HDMI1) ============
+IO_LOC "tmds_d_p_1[0]" D19,C19;
+IO_PORT "tmds_d_p_1[0]" PULL_MODE=NONE DRIVE=3.5;
+IO_LOC "tmds_d_p_1[1]" M15,L15;
+IO_PORT "tmds_d_p_1[1]" PULL_MODE=NONE DRIVE=3.5;
+IO_LOC "tmds_d_p_1[2]" J25,J26;
+IO_PORT "tmds_d_p_1[2]" PULL_MODE=NONE DRIVE=3.5;
+IO_LOC "tmds_clk_p_1" K20,J20;
+IO_PORT "tmds_clk_p_1" PULL_MODE=NONE DRIVE=3.5;
+IO_LOC "tmds_d_p_0[0]" AB24,AC24;
+IO_PORT "tmds_d_p_0[0]" PULL_MODE=NONE DRIVE=3.5;
+IO_LOC "tmds_d_p_0[1]" V24,W24;
+IO_PORT "tmds_d_p_0[1]" PULL_MODE=NONE DRIVE=3.5;
+IO_LOC "tmds_d_p_0[2]" AA22,AA23;
+IO_PORT "tmds_d_p_0[2]" PULL_MODE=NONE DRIVE=3.5;
+IO_LOC "tmds_clk_p_0" Y22,Y23;
+IO_PORT "tmds_clk_p_0" PULL_MODE=NONE DRIVE=3.5;

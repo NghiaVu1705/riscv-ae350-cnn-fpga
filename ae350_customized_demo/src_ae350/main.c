@@ -43,13 +43,38 @@ static void led_write_level(uint32_t bit, int high)
 int main(void)
 {
     gpio_init_leds();
-    (void)delay;
-    (void)led_write_level;
 
-    /* Active-LOW: keep all 4 LEDs driven low (ON) continuously. */
+    /*
+     * Two phases on all 4 LEDs (GPIO[3:0]):
+     *  - Phase A: walk high pulses on each LED
+     *  - Phase B: walk low pulses on each LED (active-low ON)
+     */
     for (;;) {
+        uint32_t i;
+
+        /* Phase A: one LED high at a time */
+        for (i = 0; i < 4; i++) {
+            reg_write(AE350_GPIO_BASE + GPIO_DOUTCLEAR, LED_ALL);
+            reg_write(AE350_GPIO_BASE + GPIO_DOUTSET, (LED0_BIT << i));
+            delay(40000000u);
+        }
+
+        /* All high */
+        reg_write(AE350_GPIO_BASE + GPIO_DOUTSET, LED_ALL);
+        delay(40000000u);
+
+        /* Phase B: one LED low at a time (rest high) */
+        for (i = 0; i < 4; i++) {
+            reg_write(AE350_GPIO_BASE + GPIO_DOUTSET, LED_ALL);
+            reg_write(AE350_GPIO_BASE + GPIO_DOUTCLEAR, (LED0_BIT << i));
+            delay(40000000u);
+        }
+
+        /* All low */
         reg_write(AE350_GPIO_BASE + GPIO_DOUTCLEAR, LED_ALL);
-        __asm__ volatile ("nop");
+        delay(40000000u);
+
+        (void)led_write_level;
     }
 
     return 0;
