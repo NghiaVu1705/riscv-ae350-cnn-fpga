@@ -1,0 +1,11 @@
+{
+  "chars": "0123456789ABCDEFGHKLMNPRSTUVXYZ",
+  "n_class": 31,
+  "ctc_blank": 31,
+  "n_ctc_class": 32,
+  "input_size": [
+    160,
+    48
+  ],
+  "output_steps": 60
+}

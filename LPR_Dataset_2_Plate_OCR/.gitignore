@@ -1,0 +1,9 @@
+# Override root .gitignore's *.bin rule so exported FPGA weights stay tracked
+!checkpoints/fpga_export/*.bin
+
+# Exceeds GitHub 100 MB file limit (LFS budget unavailable); regenerate with: python data_gen.py
+ready_160x48/generated_train/train_chars74k_extra.npz
+
+# Python cache
+__pycache__/
+*.pyc

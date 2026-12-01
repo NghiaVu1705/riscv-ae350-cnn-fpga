@@ -1,0 +1,498 @@
+{
+  "arch": "v5_deep10",
+  "use_p2_p98": true,
+  "checkpoint_step": 21100,
+  "weight_int8_bytes": 246672,
+  "bias_int32_bytes": 2176,
+  "weights_plus_bias_bytes": 248848,
+  "total_binary_bytes_with_requant": 251568,
+  "peak_fmap_bytes": 30720,
+  "layers": [
+    {
+      "name": "conv1",
+      "in_ch": 1,
+      "out_ch": 16,
+      "out_h": 24,
+      "out_w": 80,
+      "fmap_bytes": 30720,
+      "padding": 1,
+      "has_relu": true,
+      "has_pool2": true,
+      "in_scale": 0.007874015748031496,
+      "out_scale": 0.04077579468254029,
+      "weight_offset": 0,
+      "weight_bytes": 144,
+      "bias_offset": 144,
+      "bias_bytes": 64,
+      "mult_offset": 208,
+      "mult_bytes": 64,
+      "shift_offset": 272,
+      "shift_bytes": 16
+    },
+    {
+      "name": "conv2a",
+      "in_ch": 16,
+      "out_ch": 16,
+      "out_h": 24,
+      "out_w": 80,
+      "fmap_bytes": 30720,
+      "padding": 1,
+      "has_relu": true,
+      "has_pool2": false,
+      "in_scale": 0.04077579468254029,
+      "out_scale": 0.0657008388849694,
+      "weight_offset": 288,
+      "weight_bytes": 2304,
+      "bias_offset": 2592,
+      "bias_bytes": 64,
+      "mult_offset": 2656,
+      "mult_bytes": 64,
+      "shift_offset": 2720,
+      "shift_bytes": 16
+    },
+    {
+      "name": "conv2b",
+      "in_ch": 16,
+      "out_ch": 16,
+      "out_h": 24,
+      "out_w": 80,
+      "fmap_bytes": 30720,
+      "padding": 1,
+      "has_relu": true,
+      "has_pool2": false,
+      "in_scale": 0.0657008388849694,
+      "out_scale": 0.07839437169352854,
+      "weight_offset": 2736,
+      "weight_bytes": 2304,
+      "bias_offset": 5040,
+      "bias_bytes": 64,
+      "mult_offset": 5104,
+      "mult_bytes": 64,
+      "shift_offset": 5168,
+      "shift_bytes": 16
+    },
+    {
+      "name": "conv2c",
+      "in_ch": 16,
+      "out_ch": 16,
+      "out_h": 24,
+      "out_w": 80,
+      "fmap_bytes": 30720,
+      "padding": 1,
+      "has_relu": true,
+      "has_pool2": false,
+      "in_scale": 0.07839437169352854,
+      "out_scale": 0.0853777081947627,
+      "weight_offset": 5184,
+      "weight_bytes": 2304,
+      "bias_offset": 7488,
+      "bias_bytes": 64,
+      "mult_offset": 7552,
+      "mult_bytes": 64,
+      "shift_offset": 7616,
+      "shift_bytes": 16
+    },
+    {
+      "name": "conv2d",
+      "in_ch": 16,
+      "out_ch": 48,
+      "out_h": 12,
+      "out_w": 40,
+      "fmap_bytes": 23040,
+      "padding": 1,
+      "has_relu": true,
+      "has_pool2": true,
+      "in_scale": 0.0853777081947627,
+      "out_scale": 0.07175742171880767,
+      "weight_offset": 7632,
+      "weight_bytes": 6912,
+      "bias_offset": 14544,
+      "bias_bytes": 192,
+      "mult_offset": 14736,
+      "mult_bytes": 192,
+      "shift_offset": 14928,
+      "shift_bytes": 48
+    },
+    {
+      "name": "conv3",
+      "in_ch": 48,
+      "out_ch": 48,
+      "out_h": 12,
+      "out_w": 40,
+      "fmap_bytes": 23040,
+      "padding": 1,
+      "has_relu": true,
+      "has_pool2": false,
+      "in_scale": 0.07175742171880767,
+      "out_scale": 0.07724348203403743,
+      "weight_offset": 14976,
+      "weight_bytes": 20736,
+      "bias_offset": 35712,
+      "bias_bytes": 192,
+      "mult_offset": 35904,
+      "mult_bytes": 192,
+      "shift_offset": 36096,
+      "shift_bytes": 48
+    },
+    {
+      "name": "conv4",
+      "in_ch": 48,
+      "out_ch": 64,
+      "out_h": 12,
+      "out_w": 40,
+      "fmap_bytes": 30720,
+      "padding": 1,
+      "has_relu": true,
+      "has_pool2": false,
+      "in_scale": 0.07724348203403743,
+      "out_scale": 0.048430499129407986,
+      "weight_offset": 36144,
+      "weight_bytes": 27648,
+      "bias_offset": 63792,
+      "bias_bytes": 256,
+      "mult_offset": 64048,
+      "mult_bytes": 256,
+      "shift_offset": 64304,
+      "shift_bytes": 64
+    },
+    {
+      "name": "conv5",
+      "in_ch": 64,
+      "out_ch": 64,
+      "out_h": 12,
+      "out_w": 40,
+      "fmap_bytes": 30720,
+      "padding": 1,
+      "has_relu": true,
+      "has_pool2": false,
+      "in_scale": 0.048430499129407986,
+      "out_scale": 0.06638177736537663,
+      "weight_offset": 64368,
+      "weight_bytes": 36864,
+      "bias_offset": 101232,
+      "bias_bytes": 256,
+      "mult_offset": 101488,
+      "mult_bytes": 256,
+      "shift_offset": 101744,
+      "shift_bytes": 64
+    },
+    {
+      "name": "conv6",
+      "in_ch": 64,
+      "out_ch": 64,
+      "out_h": 12,
+      "out_w": 40,
+      "fmap_bytes": 30720,
+      "padding": 1,
+      "has_relu": true,
+      "has_pool2": false,
+      "in_scale": 0.06638177736537663,
+      "out_scale": 0.06749054766076756,
+      "weight_offset": 101808,
+      "weight_bytes": 36864,
+      "bias_offset": 138672,
+      "bias_bytes": 256,
+      "mult_offset": 138928,
+      "mult_bytes": 256,
+      "shift_offset": 139184,
+      "shift_bytes": 64
+    },
+    {
+      "name": "conv7",
+      "in_ch": 64,
+      "out_ch": 64,
+      "out_h": 12,
+      "out_w": 40,
+      "fmap_bytes": 30720,
+      "padding": 1,
+      "has_relu": true,
+      "has_pool2": false,
+      "in_scale": 0.06749054766076756,
+      "out_scale": 0.06243341175589975,
+      "weight_offset": 139248,
+      "weight_bytes": 36864,
+      "bias_offset": 176112,
+      "bias_bytes": 256,
+      "mult_offset": 176368,
+      "mult_bytes": 256,
+      "shift_offset": 176624,
+      "shift_bytes": 64
+    },
+    {
+      "name": "conv8",
+      "in_ch": 64,
+      "out_ch": 64,
+      "out_h": 12,
+      "out_w": 40,
+      "fmap_bytes": 30720,
+      "padding": 1,
+      "has_relu": true,
+      "has_pool2": false,
+      "in_scale": 0.06243341175589975,
+      "out_scale": 0.09379274263156681,
+      "weight_offset": 176688,
+      "weight_bytes": 36864,
+      "bias_offset": 213552,
+      "bias_bytes": 256,
+      "mult_offset": 213808,
+      "mult_bytes": 256,
+      "shift_offset": 214064,
+      "shift_bytes": 64
+    },
+    {
+      "name": "conv9",
+      "in_ch": 64,
+      "out_ch": 64,
+      "out_h": 12,
+      "out_w": 40,
+      "fmap_bytes": 30720,
+      "padding": 1,
+      "has_relu": false,
+      "has_pool2": false,
+      "in_scale": 0.09379274263156681,
+      "out_scale": 0.39237591600793553,
+      "weight_offset": 214128,
+      "weight_bytes": 36864,
+      "bias_offset": 250992,
+      "bias_bytes": 256,
+      "mult_offset": 251248,
+      "mult_bytes": 256,
+      "shift_offset": 251504,
+      "shift_bytes": 64
+    }
+  ],
+  "val_real_fp32_raw": {
+    "n": 111,
+    "exact": 0.8829,
+    "char_acc": 0.9696,
+    "1line": {
+      "n": 59,
+      "exact": 0.8983,
+      "char_acc": 0.9682
+    },
+    "2line": {
+      "n": 52,
+      "exact": 0.8654,
+      "char_acc": 0.9712
+    }
+  },
+  "val_real_fp32_beam_vn": {
+    "n": 111,
+    "exact": 0.9099,
+    "char_acc": 0.9741,
+    "1line": {
+      "n": 59,
+      "exact": 0.9153,
+      "char_acc": 0.9725
+    },
+    "2line": {
+      "n": 52,
+      "exact": 0.9038,
+      "char_acc": 0.976
+    }
+  },
+  "val_real_int8_raw": {
+    "n": 111,
+    "exact": 0.8829,
+    "char_acc": 0.9662,
+    "1line": {
+      "n": 59,
+      "exact": 0.8983,
+      "char_acc": 0.964
+    },
+    "2line": {
+      "n": 52,
+      "exact": 0.8654,
+      "char_acc": 0.9688
+    }
+  },
+  "val_real_int8_vn_greedy": {
+    "n": 111,
+    "exact": 0.8829,
+    "char_acc": 0.9662,
+    "1line": {
+      "n": 59,
+      "exact": 0.8983,
+      "char_acc": 0.964
+    },
+    "2line": {
+      "n": 52,
+      "exact": 0.8654,
+      "char_acc": 0.9688
+    }
+  },
+  "val_real_int8_beam_vn": {
+    "n": 111,
+    "exact": 0.8829,
+    "char_acc": 0.9662,
+    "1line": {
+      "n": 59,
+      "exact": 0.8983,
+      "char_acc": 0.964
+    },
+    "2line": {
+      "n": 52,
+      "exact": 0.8654,
+      "char_acc": 0.9688
+    }
+  },
+  "test_real_fp32_raw": {
+    "n": 91,
+    "exact": 0.8352,
+    "char_acc": 0.9588,
+    "1line": {
+      "n": 47,
+      "exact": 0.8723,
+      "char_acc": 0.9681
+    },
+    "2line": {
+      "n": 44,
+      "exact": 0.7955,
+      "char_acc": 0.9489
+    }
+  },
+  "test_real_fp32_beam_vn": {
+    "n": 91,
+    "exact": 0.9011,
+    "char_acc": 0.9698,
+    "1line": {
+      "n": 47,
+      "exact": 0.9574,
+      "char_acc": 0.9814
+    },
+    "2line": {
+      "n": 44,
+      "exact": 0.8409,
+      "char_acc": 0.9574
+    }
+  },
+  "test_real_int8_raw": {
+    "n": 91,
+    "exact": 0.8132,
+    "char_acc": 0.956,
+    "1line": {
+      "n": 47,
+      "exact": 0.8511,
+      "char_acc": 0.9654
+    },
+    "2line": {
+      "n": 44,
+      "exact": 0.7727,
+      "char_acc": 0.946
+    }
+  },
+  "test_real_int8_vn_greedy": {
+    "n": 91,
+    "exact": 0.8242,
+    "char_acc": 0.956,
+    "1line": {
+      "n": 47,
+      "exact": 0.8511,
+      "char_acc": 0.9654
+    },
+    "2line": {
+      "n": 44,
+      "exact": 0.7955,
+      "char_acc": 0.946
+    }
+  },
+  "test_real_int8_beam_vn": {
+    "n": 91,
+    "exact": 0.9011,
+    "char_acc": 0.9712,
+    "1line": {
+      "n": 47,
+      "exact": 0.9574,
+      "char_acc": 0.9814
+    },
+    "2line": {
+      "n": 44,
+      "exact": 0.8409,
+      "char_acc": 0.9602
+    }
+  },
+  "val_synth31_fp32_raw": {
+    "n": 1000,
+    "exact": 0.799,
+    "char_acc": 0.9299
+  },
+  "val_synth31_fp32_beam": {
+    "n": 1000,
+    "exact": 0.8,
+    "char_acc": 0.9315
+  },
+  "val_synth31_int8_raw": {
+    "n": 1000,
+    "exact": 0.796,
+    "char_acc": 0.9292
+  },
+  "val_synth31_int8_beam": {
+    "n": 1000,
+    "exact": 0.8,
+    "char_acc": 0.9308
+  },
+  "val_real_perturbed_fp32_beam_vn": {
+    "n": 111,
+    "exact": 0.8739,
+    "char_acc": 0.964,
+    "1line": {
+      "n": 59,
+      "exact": 0.8983,
+      "char_acc": 0.9746
+    },
+    "2line": {
+      "n": 52,
+      "exact": 0.8462,
+      "char_acc": 0.9519
+    }
+  },
+  "val_real_perturbed_int8_beam_vn": {
+    "n": 111,
+    "exact": 0.8649,
+    "char_acc": 0.9673,
+    "1line": {
+      "n": 59,
+      "exact": 0.8814,
+      "char_acc": 0.9725
+    },
+    "2line": {
+      "n": 52,
+      "exact": 0.8462,
+      "char_acc": 0.9615
+    }
+  },
+  "weakest_8_classes_synth31": [
+    [
+      "G",
+      0.8228
+    ],
+    [
+      "U",
+      0.8333
+    ],
+    [
+      "K",
+      0.8427
+    ],
+    [
+      "B",
+      0.8452
+    ],
+    [
+      "S",
+      0.8526
+    ],
+    [
+      "V",
+      0.8533
+    ],
+    [
+      "H",
+      0.8667
+    ],
+    [
+      "A",
+      0.8675
+    ]
+  ]
+}
