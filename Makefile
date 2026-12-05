@@ -1,5 +1,6 @@
 # Top-Level Build & Verification Makefile — LPR on RISC-V AE350 + FPGA GW5AST-138B
 PY := Software/Dataset/.venv/bin/python
+GOWIN_SIMLIB ?= /Applications/GowinIDE.app/Contents/Resources/Gowin_EDA/IDE/simlib/gw5a
 
 .PHONY: help ai ai-export fpga fw fw-py fw-c sim-rtl sim-video sim-fw hil-sim verify-all clean
 
@@ -54,6 +55,8 @@ sim-video:
 	  ae350_customized_demo/src/video_hdmi/lut_ov5640_rgb565_1280_720.v \
 	  ae350_customized_demo/src/video_hdmi/lpr_video_fb.v \
 	  ae350_customized_demo/src/video_hdmi/lpr_cam_capture.v \
+	  ae350_customized_demo/src/video_hdmi/lpr_ddr_vfb.v \
+	  ae350_customized_demo/src/video_hdmi/lpr_sharpen_3x3.v \
 	  ae350_customized_demo/src/video_hdmi/lpr_hdmi_osd.v \
 	  ae350_customized_demo/sim/tb_video_hdmi.v
 	vvp /tmp/lpr_vid_verify/sim.vvp
@@ -61,6 +64,18 @@ sim-video:
 sim-fw: fw
 	$(MAKE) -C ae350_customized_demo/src_ae350 host-test
 	$(PY) Compilation_Tools/sim_rv32.py Compilation_Tools/out/lpr_ae350_app.bin
+
+# The testbench supplies the PHY user-port signals. Use the real AHB bridge
+# and generated FIFO netlists to check endian ordering and all 64-bit lanes.
+.PHONY: sim-snapshot-ahb
+sim-snapshot-ahb:
+	@mkdir -p /tmp/lpr_snapshot_verify
+	iverilog -g2012 -i -s tb_snapshot_ahb -o /tmp/lpr_snapshot_verify/ahb.vvp \
+	  ae350_customized_demo/src/ddr3_memory/gw_ahb_ddr3.v \
+	  ae350_customized_demo/src/ddr3_memory/ddr3_memory_wrfifo/ddr3_memory_wrfifo.vo \
+	  ae350_customized_demo/src/ddr3_memory/ddr3_memory_rdfifo/ddr3_memory_rdfifo.vo \
+	  "$(GOWIN_SIMLIB)/prim_sim.v" ae350_customized_demo/sim/tb_snapshot_ahb.v
+	vvp /tmp/lpr_snapshot_verify/ahb.vvp
 
 hil-sim: fw-py
 	$(PY) Software/HIL/hil_uart_demo.py --sim --n 20

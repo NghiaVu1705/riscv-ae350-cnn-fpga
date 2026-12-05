@@ -4,18 +4,18 @@
 
 ### Hệ thống Nhận diện & Đọc Biển số xe Thời gian thực trên **Sipeed Tang Mega 138K Pro**
 
-*Single-Chip HW/SW Co-Design: Lõi cứng **RISC-V AE350 (800 MHz)** · Bộ tăng tốc **CNN 16×9 PE (144 MAC/clk)** · Camera **OV5640 (PMOD1+PMOD2)** · **Dual-HDMI 720p60 OSD** · Biên dịch trực tiếp **Python → RV32IM**.*
+*Single-Chip HW/SW Co-Design: Lõi cứng **RISC-V AE350 (400 MHz C1-safe)** · Bộ tăng tốc **CNN 16×9 PE (144 MAC/clk)** · Camera **OV5640** → **Native 720p60 HD RGB565 DDR3 VFB + 3×3 Sharpen + Dual-HDMI OSD** · Biên dịch trực tiếp **Python → RV32IM**.*
 
 <p>
   <img src="https://img.shields.io/badge/FPGA-Gowin%20GW5AST--138B-0f62fe?style=for-the-badge" alt="FPGA">
-  <img src="https://img.shields.io/badge/CPU-RISC--V%20AE350%20800MHz-198038?style=for-the-badge" alt="RISC-V AE350">
+  <img src="https://img.shields.io/badge/CPU-RISC--V%20AE350%20400MHz%20C1-198038?style=for-the-badge" alt="RISC-V AE350">
   <img src="https://img.shields.io/badge/CNN%20Accel-16x9%20PE%20%7C%20144%20MAC%2Fclk-8a3ffc?style=for-the-badge" alt="CNN Accel">
-  <img src="https://img.shields.io/badge/Timing-0%20%2F%2064%2C867%20Setup%20Violations-24a148?style=for-the-badge" alt="Timing">
+  <img src="https://img.shields.io/badge/Timing-0%20%2F%2072%2C812%20Setup%20Violations-24a148?style=for-the-badge" alt="Timing">
 </p>
 <p>
-  <img src="https://img.shields.io/badge/Power-750.2%20mW%20%7C%20Tj%2034.2%C2%B0C-007d79?style=for-the-badge" alt="Power">
+  <img src="https://img.shields.io/badge/Power-801.7%20mW%20%7C%20Tj%2034.8%C2%B0C-007d79?style=for-the-badge" alt="Power">
   <img src="https://img.shields.io/badge/Verification-100%25%20Bit--Exact%20(13%2F13%20Layers)-da1e28?style=for-the-badge" alt="Bit-Exact">
-  <img src="https://img.shields.io/badge/Video-OV5640%20%E2%86%92%20Dual--HDMI%20720p60%20OSD-ff832b?style=for-the-badge" alt="Video">
+  <img src="https://img.shields.io/badge/Video-Native%20720p60%20RGB565%20%2B%203x3%20Sharpen-ff832b?style=for-the-badge" alt="Video">
 </p>
 
 <p>
@@ -41,17 +41,18 @@
 <td width="50%" valign="top">
 
 ### ⚡ Tăng tốc CNN `16×9 PE` Cư trú kép trên Chip
-- **144 phép MAC INT8 song song / chu kỳ** tích hợp qua bus **64-bit AHB-Lite (`0x4000_0000`)**.
+- **144 phép MAC INT8 song song / chu kỳ** tích hợp qua bus **64-bit AHB-Lite (`0x0100_0000`)**.
 - Chứa **đồng thời cả 2 mạng AI** (`PlateNet-T+` + `PlateOCR_CTC`) chỉ với **`222,4 KB / 256 KB`** Weight BSRAM (`84,83%`) — chuyển đổi Phát hiện ↔ Đọc chữ mất **`0 ms`** nạp trọng số.
 - Tốc độ thực đo RTL: **`58,28 ms/khung` (`17,2 FPS` @ 50 MHz)** cho trọn `61,55M MAC`, **nhanh hơn `11×–16×`** so với CPU thuần.
 
 </td>
 <td width="50%" valign="top">
 
-### 🎥 Trọn luồng Camera OV5640 → Dual-HDMI 720p60 OSD
+### 🎥 Luồng Native 720p60 HD RGB565 + Lọc nét 3×3 → Dual-HDMI OSD
 - Cấu hình tự động **OV5640 720p30** qua **PMOD1 + PMOD2** (SCCB + watchdog phục hồi khi cắm lại).
-- Framebuffer Dual-Clock **`320×240` (`40 DPB`)** + Async CDC FIFO (`1 BSRAM`), xuất đồng thời **HDMI0 & HDMI1 `1280×720@60Hz`**.
-- Lớp **OSD phần cứng (`0 BSRAM`)** vẽ tối đa 4 khung xanh, chữ biển số (font `8×8` LUT) & thanh trạng thái HUD thời gian thực; tự chuyển mẫu màu kiểm tra khi chưa cắm camera.
+- **Bốn bank `1280×720` RGB565** trên DDR3 với FIFO HDMI 4096 pixel. LCD lặp khung tốt gần nhất nếu camera gửi khung lỗi. Bộ lọc nét 3×3 dùng điểm ảnh chính giữa và giữ đúng tọa độ với khung OSD với cả ba mức hiển thị.
+- Detector lấy mẫu và OCR cắt vùng biển từ cùng khung HD đang được giữ. UART2 nhận phím `0` (ảnh gốc), `1` (tăng nét ⅛), `2` (tăng nét ¼). Luồng HIL dùng framebuffer 320×240.
+- Camera live ưu tiên vùng giữa 640×360 ở ba trong bốn khung đã xử lý. Khung thứ tư ưu tiên toàn cảnh. Khi lượt đầu không có hộp, detector thử góc nhìn còn lại trước khi nhả khung.
 
 </td>
 </tr>
@@ -59,16 +60,16 @@
 <td width="50%" valign="top">
 
 ### 🐍 Firmware Biên dịch trực tiếp Python → RV32IM
-- Trình biên dịch tự phát triển [`Compilation_Tools/py2bin.py`](Compilation_Tools/py2bin.py) biên dịch trực tiếp [`lpr_ae350_app.py`](Compilation_Tools/lpr_ae350_app.py) thành mã máy **RV32IM `.bin` (`28,3 KB`)** — **không cần GCC**.
-- Song hành cùng bản đối chứng **C bare-metal** ([`src_ae350/`](ae350_customized_demo/src_ae350/)) kích thước chỉ **`6,2 KB`**.
-- Chạy đồng thời **Standalone** (tự nạp trọng số từ Flash `@ 0x700000`, không cần PC), **PC HIL UART2 CRC16**, và **Log ASCII trực tiếp về Terminal**.
+- Trình biên dịch tự phát triển [`Compilation_Tools/py2bin.py`](Compilation_Tools/py2bin.py) biên dịch trực tiếp [`lpr_ae350_app.py`](Compilation_Tools/lpr_ae350_app.py) thành mã máy **RV32IM `.bin` (`33,7 KiB`)** — **không cần GCC**.
+- Song hành cùng bản đối chứng **C bare-metal** ([`src_ae350/`](ae350_customized_demo/src_ae350/)) kích thước chỉ **`7,3 KiB`**.
+- Chạy đồng thời **Standalone** (tự nạp trọng số từ Flash `@ 0x700000`, không cần PC), **PC HIL UART2 CRC16**, và **Log ASCII trực tiếp về Terminal** (`P15`/`N16`, `115200 8N1`).
 
 </td>
 <td width="50%" valign="top">
 
 ### 🔬 Kiểm chứng Bit-Exact 3 chiều & Đóng Timing 100%
 - **Bit-Exact 100,00%** giữa `PyTorch INT8 Golden == Verilog RTL == C AE350`: **`400/400 B`** (`PlateNet-T+`) và **`3.840/3.840 B`** (`PlateOCR_CTC`) — **0 byte sai lệch** trên toàn bộ 13 lớp CNN.
-- **Post-PnR sạch hoàn toàn** (`GW5AST-138B`, CheckSum `0xE516`): **`0 / 64.867` vi phạm setup** trên mọi miền xung, tiêu thụ chỉ **`750,2 mW` (`Tj = 34,2°C`)** không cần tản nhiệt.
+- **Post-PnR sạch hoàn toàn** (`GW5AST-138B`, CheckSum `0x5B08`): **`0 / 72.536` vi phạm setup** trên mọi miền xung, tiêu thụ chỉ **`801,6 mW` (`Tj = 34,8°C`)** không cần tản nhiệt.
 
 </td>
 </tr>
@@ -88,35 +89,38 @@ flowchart TB
         F2["0x700000 · Trọng số AI LPRW (218 KB)"]
     end
 
-    subgraph CPU["Hard Core RISC-V AE350 · Andes A25 @ 800 MHz"]
+    subgraph CPU["Hard Core RISC-V AE350 · Andes A25 @ 400 MHz (C1-safe)"]
         CORE["ILM 64KB · DLM 64KB · I-Cache ON<br/>Resize / Crop · LUT+NMS · Greedy CTC 31 lớp<br/>Standalone Controller + HIL Protocol + UART2 Log"]
     end
 
     subgraph IO_HOST["Giao tiếp Ngoại vi"]
-        UART["USB-C UART2 (115200 8N1)<br/>Terminal ASCII Log + PC HIL CRC16"]
+        UART["USB-C UART2 P15/N16 (115200 8N1)<br/>Terminal ASCII Log + PC HIL CRC16"]
         GPIO["LED[3:0] & KEY[2:0]"]
     end
 
     subgraph FPGA["FPGA Fabric · Gowin GW5AST-LV138FPG676AC1/I0"]
         BUS["ahb64_interconnect_2s (64-bit AHB @ 50 MHz)"]
-        DDR["DDR3 Controller · 1 GB @ 400 MHz<br/>(0x0000_0000 .. 0x3FFF_FFFF)"]
+        DDR["3-Lane DDR3 Arbiter · 1 GB @ 400 MHz<br/>AHB (0..16 MB) + 4 bank HD RGB565"]
 
-        subgraph CNN["lpr_cnn_accel_top (0x4000_0000 .. 0x4007_FFFF)"]
+        subgraph CNN["lpr_cnn_accel_top (0x0100_0000 .. 0x0107_FFFF)"]
             PE["16×9 PE Array (144 MAC/clk)<br/>LineBuf + MaxPool2 + Requant48"]
             MEM["Weight BSRAM 256 KB (PlateNet + OCR)<br/>Ping/Pong BSRAM 2×64 KB · Desc 4 KB"]
             PE <--> MEM
         end
 
-        subgraph VID["lpr_video_hdmi_top (0x4008_0000 .. 0x400A_00FF)"]
-            CAP["lpr_cam_capture<br/>SCCB OV5640 + 4×3 + CDC FIFO"]
-            FB["lpr_video_fb<br/>Dual-Clock 320×240 (40 DPB)"]
-            OSD["lpr_hdmi_osd + Dual DVI_TX<br/>1280×720@60Hz · 4 Box · Font 8×8 · HUD"]
-            CAP --> FB --> OSD
+        subgraph VID["lpr_video_hdmi_top (0x0108_0000 .. 0x010A_00FF)"]
+            CAP["lpr_cam_capture<br/>SCCB OV5640 + Native 720p RGB565 + 4×3 AI"]
+            VFB["lpr_ddr_vfb<br/>4 bank 1280×720 RGB565 trên DDR3"]
+            FB["lpr_video_fb (40 DPB)<br/>HIL 320×240 Gray8"]
+            OSD["lpr_sharpen_3x3 (4 SDPB) + lpr_hdmi_osd<br/>Unsharp 3×3 · Dual DVI_TX 720p60 · 4 Box & HUD"]
+            CAP --> VFB --> OSD
+            CAP --> FB
         end
 
-        BUS -->|"HADDR[30]=0"| DDR
-        BUS -->|"HADDR[30]=1"| CNN
-        CNN <-->|"Sideband 0x4008..0x400A"| VID
+        BUS -->|"HADDR[24]=0"| DDR
+        BUS -->|"HADDR[24]=1"| CNN
+        CNN <-->|"Sideband 0x0108..0x010A"| VID
+        VFB <-->|"256-bit RD/WR"| DDR
     end
 
     CAM["📷 OV5640 Camera<br/>PMOD1 + PMOD2 (720p30)"]
@@ -144,28 +148,29 @@ flowchart TB
 
 ## 📊 Kết quả PPA, Hiệu năng & Độ chính xác AI
 
-### 1. Tài nguyên, Timing & Công suất Post-PnR (`GW5AST-138B`, CheckSum `0xE516`)
+### 1. Tài nguyên và timing sau place-and-route (GW5AST-138B, checksum `0xA4C6`)
 
-| Hạng mục | Kết quả Thực đo Post-PnR | Giới hạn / Yêu cầu | Đánh giá |
-|---|---:|---:|---|
-| **Logic (`LUT + ALU`)** | `15.876` (`12%`) | `138.240` | Rất gọn, dư `88%` |
-| **Registers (`FF`)** | `16.250` (`12%`) | `138.240` | Pipeline tối ưu |
-| **DSP Blocks** | `76 / 298` (`26%`) | `298` | `0 DSP` cho khối Video/HDMI |
-| **BSRAM (`18 Kb`)** | `323 / 340` (`95%`) | `340` | Trọn 2 mạng AI + Ping/Pong + FB `40 DPB`, dư `17` |
-| **Setup Violated Endpoints** | **`0 / 64.867`** | `0` | **Đóng timing 100% toàn chip** |
-| **Công suất toàn chip** | **`750,23 mW`** (`97,4` tĩnh + `652,8` động) | `Tj = 34,2°C` | **Chạy mát không cần quạt/tản nhiệt** |
+| Hạng mục | Kết quả |
+|---|---:|
+| Logic | 17.672 / 138.240 |
+| Thanh ghi | 18.716 / 139.140 |
+| DSP | 76 / 298 |
+| BSRAM | 335 / 340 |
+| Vi phạm setup / hold trên 72.812 điểm được phân tích | 0 / 0 |
+| Công suất ước tính của Gowin | 801,7 mW |
 
 <details>
-<summary>📈 <b>Xem chi tiết Fmax từng miền xung & tiến hóa PPA qua 4 vòng thiết kế</b></summary>
+<summary>📈 <b>Xem chi tiết Fmax từng miền xung & tiến hóa PPA qua 5 vòng thiết kế</b></summary>
 
-| Miền xung | Mục tiêu | Fmax Post-PnR | Setup / Hold | Ghi chú tối ưu |
-|---|---:|---:|---:|---|
-| `ae350_ddr_clk` *(CNN + VFB)* | `50,00 MHz` | **`56,086 MHz`** | `0 / 0` | Đăng ký `gray8_q` cắt đường DPB→AE350 (`+2,17 ns` slack) |
-| `ae350_ahb_clk` *(AHB/APB)* | `100,00 MHz` | **`100,092 MHz`** | `0 / 0` | Đạt chuẩn `100 MHz` |
-| `hdmi_video_clk` *(720p60 OSD)* | `74,17 MHz` | **`86,341 MHz`** | `0 / 0` | Pipeline Stage 2b cắt `29 → 12` tầng logic (`+1,90 ns` slack) |
-| `cmos_pclk` *(OV5640 PMOD)* | `85,03 MHz` | **`165,184 MHz`** | `0 / 0` | Dư gần **2×** tốc độ OV5640 720p30 |
+| Miền xung | Mục tiêu (MHz) | Fmax sau định tuyến (MHz) |
+|---|---:|---:|
+| CNN và AHB DDR | 50,000 | 57,492 |
+| DDR3 user | 100,000 | 129,326 |
+| AHB | 50,000 | 79,558 |
+| HDMI | 74,167 | 89,703 |
+| PCLK camera | 85,034 | 204,983 |
 
-Chi tiết 4 vòng tối ưu xem tại [`docs/PPA_REPORT.md`](docs/PPA_REPORT.md).
+Chi tiết 5 vòng tối ưu xem tại [`docs/PPA_REPORT.md`](docs/PPA_REPORT.md).
 
 </details>
 
@@ -179,12 +184,14 @@ Chi tiết 4 vòng tối ưu xem tại [`docs/PPA_REPORT.md`](docs/PPA_REPORT.md
 | ↳ Biển 1 dòng (`n=47`) / Biển 2 dòng (`n=44`) | `Exact Match` | `78,7%` / `75,0%` | **`78,7%`** / **`75,0%`** | **`0,00%`** |
 | **`PlateOCR_CTC`** · `val_synth31` đủ 31 ký tự VN (`n=1.000`) | `Char Acc` / `Exact` | `87,63%` / `65,70%` | **`87,66%`** / **`65,90%`** | **`+0,03%` / `+0,20%`** |
 
+Đánh giá đường nhận diện từ ảnh 720p dùng 87 ảnh tĩnh ở fold 0, với 91 biển đã gán nhãn. Đường cũ định vị đúng 26 biển (IoU ≥ 0,50) và đọc đúng toàn chuỗi 4 biển. Đường HD mới đạt 60 và 34 biển tương ứng, với 93 lượt detector. Trong tập này, 90/91 tâm biển nằm trong vùng quét giữa. Chạy lại bằng `Software/Dataset/.venv/bin/python Software/Dataset/eval_native_hd.py --fold 0`.
+
 ### 3. Kết quả Kiểm chứng Tự động (100% PASS)
 
 | Lớp kiểm chứng | Công cụ / Testbench | Kết quả |
 |---|---|---|
 | **RTL Bộ tăng tốc CNN** | `iverilog` + [`tb_lpr_cnn_accel.v`](ae350_customized_demo/sim/tb_lpr_cnn_accel.v) | **PASS** · `400/400 B` & `3.840/3.840 B` (**0 sai lệch** trên 13/13 lớp) |
-| **RTL Camera + Dual-HDMI OSD** | `iverilog` + [`tb_video_hdmi.v`](ae350_customized_demo/sim/tb_video_hdmi.v) | **PASS** · `921.600/921.600 px` 720p60, `6.112` px khung, `816` px chữ, `1.908` px HUD |
+| **RTL Camera + DDR3 VFB + 3×3 Sharpen + OSD** | `make sim-video` + [`tb_video_hdmi.v`](ae350_customized_demo/sim/tb_video_hdmi.v) | **PASS** · Loại khung lỗi, giữ đúng vị trí pixel sau khi DDR3 cấp chậm, quét đủ `921.600` pixel và kiểm tra căn chỉnh ở tâm và bốn góc. |
 | **Firmware C Host Bit-Exact** | [`host_verify.c`](ae350_customized_demo/src_ae350/host_verify.c) | **PASS** · `400/400 B` & `3.840/3.840 B`, đọc chuẩn `'47A54453'` |
 | **Firmware Python → RV32IM** | [`sim_rv32.py`](Compilation_Tools/sim_rv32.py) | **PASS** · `CMD_PING`, `DDR3 256 KB`, `CRC16`, `CMD_RUN_LPR`, `HDMI OSD(HIL)`, `STANDALONE CAM` (`59A85353`) |
 | **PC HIL End-to-End** | [`hil_uart_demo.py`](Software/HIL/hil_uart_demo.py) `--sim` | **PASS** · `4/4` biển 1 & 2 dòng (`59A85353`, `29A12353`, `81A56753`, `60A27413`), **`100%` Exact**, `0` lỗi CRC16 |
@@ -211,7 +218,7 @@ Hướng dẫn chi tiết xử lý lỗi kết nối xem tại [`ae350_customize
 | Bước | Địa chỉ Flash | Operation trên Gowin Programmer | Tệp cần nạp | Kích thước | Vai trò |
 |:---:|---|---|---|---:|---|
 | **1** | **`0x000000`** | `exFlash Erase,Program Arora V` | `ae350_customized_demo/impl/pnr/ae350_customized_demo.fs` | `41 MB` *(~4,5 MB flash)* | Bitstream FPGA (AE350 + CNN + OV5640 + Dual-HDMI) |
-| **2** | **`0x600000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `Compilation_Tools/out/lpr_ae350_app.bin` *(hoặc `src_ae350/build/lpr_firmware.bin`)* | `28,3 KB` *(hoặc `6,2 KB`)* | Firmware RISC-V AE350 XIP (`0x8000_0000`) |
+| **2** | **`0x600000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `Compilation_Tools/out/lpr_ae350_app.bin` *(hoặc `src_ae350/build/lpr_firmware.bin`)* | `33,7 KiB` *(hoặc `7,3 KiB`)* | Firmware RISC-V AE350 XIP (`0x8000_0000`) |
 | **3** | **`0x700000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `Data/Models/lpr_weights.bin` | `217,7 KB` | Ảnh trọng số kép `LPRW v1.0` cho chế độ **Standalone** |
 
 ### 3. Kết nối Phần cứng trên Sipeed Tang Mega 138K Pro Dock
@@ -226,7 +233,7 @@ Hướng dẫn chi tiết xử lý lỗi kết nối xem tại [`ae350_customize
 
 > [!TIP]
 > **Chế độ A — Standalone Camera → HDMI (Không cần máy tính)**  
-> Sau khi nạp đủ 3 phân vùng Flash (`0x000000`, `0x600000`, `0x700000`), cắm OV5640 + cáp HDMI rồi bật nguồn. AE350 tự tải `lpr_weights.bin` từ Flash vào `256 KB` Weight BSRAM, đọc khung camera OV5640, suy luận trên FPGA và vẽ khung xanh + biển số trực tiếp lên màn hình 720p60 (~`17 FPS`), đồng thời xuất log ra `UART2`.
+> Sau khi nạp đủ 3 phân vùng Flash (`0x000000`, `0x600000`, `0x700000`), cắm OV5640 + cáp HDMI rồi bật nguồn. AE350 tự tải `lpr_weights.bin` từ Flash vào `256 KB` Weight BSRAM, đọc khung camera OV5640, suy luận trên FPGA và vẽ khung xanh + biển số trực tiếp lên màn hình 720p60, đồng thời xuất log ra `UART2`.
 
 > [!NOTE]
 > **Chế độ B — PC HIL qua UART2 (Kèm phản chiếu ảnh & OSD lên HDMI)**  
@@ -265,12 +272,12 @@ screen /dev/cu.usbserial-XXXX 115200
 
 ```text
 === LPR RISC-V AE350 + FPGA GW5AST-138B (Python RV32IM) ===
-[LPR-AE350] HW=0x01001009 VID=0xCA56010D i2c_done=1 i2c_err=0 tmds=1 cam=1 fcnt=1 weights=1
+[LPR-AE350] HW=0x01001009 VID=0xCA56011D i2c_done=1 i2c_err=0 tmds=1 cam=1 hd=1 fcnt=1 weights=1
 [LPR-AE350] Ready (115200 8N1). Press 's' for status, or connect HIL.
 [CAM #1] det=1 | 59A85353 (64,81)-(204,151) sc=209 | det=25ms ocr=35ms
 ```
 
-- Nhấn phím **`s`** (hoặc **`S`**, **`?`**) ngay trên terminal bất kỳ lúc nào để truy vấn trạng thái sống (`HW`, `VID`, `i2c_done`, `i2c_err`, `tmds`, `cam`, `fcnt`, `weights`).
+- Nhấn phím **`s`** (hoặc **`S`**, **`?`**) ngay trên terminal bất kỳ lúc nào để truy vấn trạng thái sống (`HW`, `VID`, `i2c_done`, `i2c_err`, `tmds`, `cam`, `hd`, `fcnt`, `weights`).
 - *(Đóng `screen`/`miniterm` trước khi chạy `hil_uart_demo.py --port ...` để không bị tranh cổng serial.)*
 
 ---
@@ -289,7 +296,7 @@ riscv-ae350-cnn-fpga/
 ├── docs/                             # Đặc tả kỹ thuật đồng bộ HW/SW
 │   ├── ARCHITECTURE.md               # Kiến trúc SoC, HW/SW co-design & pipeline 2 mạng
 │   ├── MEMORY_MAP.md                 # Bản đồ Flash 16 MB, CPU AE350, DDR3 & BSRAM
-│   ├── FPGA_MMIO_SPEC.md             # Bảng thanh ghi MMIO 0x4000_0000 & giao thức UART2 CRC16
+│   ├── FPGA_MMIO_SPEC.md             # Bảng thanh ghi MMIO 0x0100_0000 & giao thức UART2 CRC16
 │   ├── MODEL_FORMAT.md               # Định dạng nhị phân LPRW v1.0 & số học INT8 bit-exact
 │   └── PPA_REPORT.md                 # Báo cáo PPA Post-PnR, hiệu năng RTL & độ chính xác AI
 ├── ae350_customized_demo/            # Dự án Gowin FPGA + Verilog RTL + Testbench + Firmware C
@@ -297,8 +304,8 @@ riscv-ae350-cnn-fpga/
 │   ├── build_fpga.sh                 # Script build headless Synthesis + PnR -> .fs
 │   ├── HUONG_DAN_AE350.md            # Hướng dẫn nạp Gowin Programmer & chẩn đoán board
 │   ├── src/
-│   │   ├── ae350_customized_demo.v   # Top SoC: AE350 + DDR3 + AHB Interconnect + CNN + Video
-│   │   ├── ae350_customized_demo.cst # Ràng buộc chân I/O, PMOD1/2, HDMI0/1 & PLL_R[0]
+│   │   ├── ae350_customized_demo.v   # Top SoC: AE350 + 3-Lane DDR3 + AHB Interconnect + CNN + Video HD
+│   │   ├── ae350_customized_demo.cst # Ràng buộc chân I/O, PMOD1/2, HDMI0/1, UART2 P15/N16 & PLL_R[0]
 │   │   ├── ae350_customized_demo.sdc # Ràng buộc thời gian đa miền xung
 │   │   ├── lpr_accel/                # 6 module RTL bộ tăng tốc CNN INT8 16×9 PE
 │   │   │   ├── ahb64_interconnect_2s.v
@@ -307,23 +314,25 @@ riscv-ae350-cnn-fpga/
 │   │   │   ├── lpr_cnn_mems.v
 │   │   │   ├── lpr_cnn_pe_array.v
 │   │   │   └── lpr_cnn_requant.v
-│   │   └── video_hdmi/               # Luồng Camera OV5640 + 40-BSRAM FB + Dual-HDMI OSD
+│   │   └── video_hdmi/               # Luồng Native 720p60 HD DDR3 VFB + 3×3 Sharpen + Dual-HDMI OSD
 │   │       ├── tmds_cam_pll.v        # 1 PLL tạo 370,8 MHz TMDS + 74,17 MHz 720p60 + 24,2 MHz XCLK
-│   │       ├── lpr_cam_capture.v     # SCCB + bắt 1280×720→320×240 + Async CDC FIFO (1 BSRAM)
-│   │       ├── lpr_video_fb.v        # Dual-Clock Framebuffer 320×240 (32+8 = 40 DPB)
-│   │       ├── lpr_hdmi_osd.v        # Bộ tạo 720p60 + vẽ 4 khung xanh & chữ biển số (0 BSRAM)
-│   │       ├── lpr_video_hdmi_top.v  # Sideband MMIO 0x4008..0x400A + Dual DVI_TX (HDMI0/1)
+│   │       ├── lpr_cam_capture.v     # SCCB + xuất song song Native 720p RGB565 & 320×240 AI FIFO
+│   │       ├── lpr_ddr_vfb.v         # Kiểm tra khung HD, giữ khung cho OCR và phục hồi khi FIFO HDMI hụt
+│   │       ├── lpr_sharpen_3x3.v     # Bộ lọc tăng nét 3×3 Laplacian Unsharp Mask (4 SDPB, 0 DSP)
+│   │       ├── lpr_video_fb.v        # Dual-Clock Framebuffer AI 320×240 (32+8 = 40 DPB)
+│   │       ├── lpr_hdmi_osd.v        # Bộ tạo 720p60 + tích hợp 3×3 Sharpen + 4 khung xanh & HUD
+│   │       ├── lpr_video_hdmi_top.v  # Sideband MMIO 0x0108..0x010A + Dual DVI_TX (HDMI0/1)
 │   │       ├── ov5640_cfg.v, lut_ov5640_rgb565_1280_720.v, dvi_tx/, i2c_master/
 │   ├── sim/
 │   │   ├── tb_lpr_cnn_accel.v        # Testbench tự kiểm chứng bit-exact 13/13 lớp CNN
-│   │   └── tb_video_hdmi.v           # Testbench Camera DVP -> CDC -> FB -> HDMI OSD
-│   └── src_ae350/                    # Firmware C bare-metal (6,2 KB, FPGA MMIO + CPU baseline)
+│   │   └── tb_video_hdmi.v           # Testbench Camera DVP -> DDR3 VFB -> 3×3 Sharpen -> HDMI OSD
+│   └── src_ae350/                    # Firmware C bare-metal (7,3 KiB, FPGA MMIO + CPU baseline)
 │       ├── Makefile, link.ld, start.S, ae350.h
 │       └── lpr_luts.h, lpr_core.{h,c}, lpr_main.c, main.c, host_verify.c
 ├── Compilation_Tools/                # Trình biên dịch trực tiếp Python -> RV32IM .bin (zero-GCC)
 │   ├── Makefile
 │   ├── py2bin.py                     # Compiler Python -> RV32IM + .rodata + CSR
-│   ├── lpr_ae350_app.py              # Firmware LPR hoàn chỉnh viết bằng Python thuần (28,3 KB)
+│   ├── lpr_ae350_app.py              # Firmware LPR hoàn chỉnh viết bằng Python thuần (33,7 KiB)
 │   ├── led_blink.py                  # Firmware test LED blink
 │   └── sim_rv32.py                   # Trình mô phỏng RV32IM thực thi trực tiếp file .bin
 ├── Software/
@@ -349,9 +358,9 @@ riscv-ae350-cnn-fpga/
 |---|---|
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Kiến trúc tổng thể SoC, phân chia HW/SW, sơ đồ khối & pipeline 2 mạng CNN |
 | [`docs/MEMORY_MAP.md`](docs/MEMORY_MAP.md) | Bản đồ địa chỉ SPI Flash 16 MB, AE350 ILM/DLM, DDR3 1 GB & 256 KB Weight BSRAM |
-| [`docs/FPGA_MMIO_SPEC.md`](docs/FPGA_MMIO_SPEC.md) | Bảng thanh ghi MMIO `0x4000_0000..0x400A_00FF`, Descriptor 32B & giao thức UART2 CRC16 |
+| [`docs/FPGA_MMIO_SPEC.md`](docs/FPGA_MMIO_SPEC.md) | Bảng thanh ghi MMIO `0x0100_0000..0x010A_00FF`, Descriptor 32B & giao thức UART2 CRC16 |
 | [`docs/MODEL_FORMAT.md`](docs/MODEL_FORMAT.md) | Định dạng nhị phân `LPRW v1.0` & quy tắc số học nguyên bit-exact (`requant48`) |
-| [`docs/PPA_REPORT.md`](docs/PPA_REPORT.md) | Báo cáo PPA Post-PnR 4 vòng tối ưu, đo công suất, chu kỳ RTL & độ chính xác AI |
+| [`docs/PPA_REPORT.md`](docs/PPA_REPORT.md) | Báo cáo PPA Post-PnR 5 vòng tối ưu, đo công suất, chu kỳ RTL & độ chính xác AI |
 | [`ae350_customized_demo/HUONG_DAN_AE350.md`](ae350_customized_demo/HUONG_DAN_AE350.md) | Hướng dẫn thao tác Gowin Programmer, vị trí chân PMOD/HDMI & xử lý sự cố board |
 
 ---

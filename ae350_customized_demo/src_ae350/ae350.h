@@ -5,12 +5,12 @@
 #include <stdint.h>
 
 /* ---- Memory Map ---- */
-#define AE350_DDR_BASE          0x00000000u  /* 1 GB DDR3 via AHB Slave 0 */
-#define AE350_CNN_BASE          0x40000000u  /* 16x9 PE CNN Accel via AHB Slave 1 */
+#define AE350_DDR_BASE          0x00000000u  /* 16 MB DDR3 window via AHB Slave 0 */
+#define AE350_CNN_BASE          0x01000000u  /* 16x9 PE CNN + Video/HDMI via AHB Slave 1 (bit 24) */
 #define AE350_FLASH_BASE        0x80000000u  /* SPI Flash XIP (flash offset 0x600000) */
 #define AE350_ILM_BASE          0xA0000000u  /* 64 KB Instruction Local Memory */
 #define AE350_DLM_BASE          0xA0200000u  /* 64 KB Data Local Memory */
-#define AE350_UART2_BASE        0xF0300000u  /* ATCUART100 (TXD=U16, RXD=V16) */
+#define AE350_UART2_BASE        0xF0300000u  /* ATCUART100 (TXD=P15, RXD=N16 on BL616 USB-C) */
 #define AE350_GPIO_BASE         0xF0700000u  /* GPIO LED[3:0] active-LOW, KEY[6:4] */
 
 /* ---- Fixed DDR3 Buffer Map (docs/MEMORY_MAP.md) ---- */
@@ -37,6 +37,9 @@
 #define CNN_WEIGHT_RAM_BASE     (AE350_CNN_BASE + 0x00040000u) /* 256 KB Weights+Q */
 
 /* ---- OV5640 Camera + Dual-HDMI 720p60 OSD Registers (0x4008_0000 - 0x400A_00FF) ---- */
+#define VID_HD_FRAME_BASE       0x00E00000u  /* Pinned 1280x720 RGB565, 2560 bytes/line */
+#define VID_REG_SNAPSHOT        (AE350_CNN_BASE + 0x000A0080u) /* 0x4844 signature, bit 0 req/ACK */
+#define VID_REG_SHARP           (AE350_CNN_BASE + 0x000A0084u) /* 0x5348 signature, profiles 0..2 */
 #define VID_FB_BASE             (AE350_CNN_BASE + 0x00080000u) /* 320x240 FB */
 #define VID_REG_CTRL            (AE350_CNN_BASE + 0x000A0000u) /* b0=freeze b1=hil b2=osd b3=tpg */
 #define VID_REG_STATUS          (AE350_CNN_BASE + 0x000A0004u) /* [31:16]=0xCA56 [15:8]=fcnt b3=act */
@@ -49,7 +52,7 @@
 #define CNN_STATUS_BUSY         (1u << 0)
 #define CNN_STATUS_DONE         (1u << 1)
 
-/* ---- UART2 (Andes ATCUART100, APB_CLK = 100 MHz) ---- */
+/* ---- UART2 (Andes ATCUART100, APB_CLK = 50 MHz) ---- */
 #define UART_RBR_THR            (AE350_UART2_BASE + 0x20u)
 #define UART_IER_DLM            (AE350_UART2_BASE + 0x24u)
 #define UART_IIR_FCR            (AE350_UART2_BASE + 0x28u)
@@ -58,8 +61,8 @@
 #define UART_LSR                (AE350_UART2_BASE + 0x34u)
 #define UART_LSR_DR             (1u << 0)
 #define UART_LSR_THRE           (1u << 5)
-#define UART_DIV_115200         54u  /* 100 MHz / (16 * 115200) */
-#define UART_DIV_921600         7u
+#define UART_DIV_115200         27u  /* GW5AST AE350 UART2 APB_CLK=50 MHz: 50e6/(16*27)=115741 */
+#define UART_DIV_921600         3u
 
 /* ---- GPIO Registers ---- */
 #define GPIO_IDREV              0x00u

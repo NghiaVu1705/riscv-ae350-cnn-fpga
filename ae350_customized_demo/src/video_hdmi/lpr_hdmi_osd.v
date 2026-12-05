@@ -327,9 +327,16 @@ module lpr_hdmi_osd (
     input  wire        video_clk,      // 74 MHz (1280x720@60Hz)
     input  wire        rst_n,
 
-    // Framebuffer Port B (read-only)
+    // Framebuffer Port B (320x240 RGB332 fallback / HIL mode)
     output reg  [16:0] fb_rd_addr_o,
     input  wire [7:0]  fb_rd_data_i,
+
+    // Native 1280x720 RGB565 HD DDR3 Video Stream (1-cycle latency from hd_rd_en_o)
+    output wire        hd_vs_o,
+    output wire        hd_rd_en_o,
+    input  wire [15:0] hd_pix_data_i,
+    input  wire        hd_ready_i,
+    input  wire [1:0]  sharp_profile_i, // native, 1/8, 1/4
 
     // Control & Status (quasi-static / latched on VSYNC)
     input  wire        osd_en_i,
@@ -381,6 +388,13 @@ module lpr_hdmi_osd (
     wire vs_w = (v_cnt >= V_FP) && (v_cnt < (V_FP + V_SYNC));
     wire de_w = (h_cnt >= H_START) && (v_cnt >= V_START);
 
+    // The 3x3 filter emits the center one column and one line behind
+    // its input. Fetch the HD raster one column and line ahead of the
+    // output. Feed one extra row/column to flush the unfiltered borders.
+    wire hd_feed_de = (h_cnt >= H_START - 12'd1) && (v_cnt >= V_START - 12'd1);
+    assign hd_vs_o    = vs_w;
+    assign hd_rd_en_o = hd_feed_de && (h_cnt < H_TOTAL - 12'd1) && (v_cnt < V_TOTAL - 12'd1);
+
     always @(posedge video_clk or negedge rst_n) begin
         if (!rst_n) begin
             h_cnt  <= 12'd0;
@@ -429,7 +443,8 @@ module lpr_hdmi_osd (
     // 2. Latch OSD State cleanly on VSYNC rising edge (0 mid-frame tearing)
     // -------------------------------------------------------------------------
     reg        vs_prev;
-    reg        s_osd_en, s_use_tpg, s_cam_act, s_hil_mod;
+    reg        s_osd_en, s_use_tpg, s_cam_act, s_hil_mod, s_use_hd;
+    reg [1:0]  sharp_sync1, sharp_sync2, s_sharp_profile;
     reg [2:0]  s_n_box;
     reg [10:0] sx0 [0:3];
     reg [10:0] sx1 [0:3];
@@ -457,6 +472,10 @@ module lpr_hdmi_osd (
             s_use_tpg <= 1'b1;
             s_cam_act <= 1'b0;
             s_hil_mod <= 1'b0;
+            s_use_hd  <= 1'b0;
+            sharp_sync1 <= 2'd2;
+            sharp_sync2 <= 2'd2;
+            s_sharp_profile <= 2'd2;
             s_n_box   <= 3'd0;
             for (bi = 0; bi < 4; bi = bi + 1) begin
                 sx0[bi]  <= 11'd0;
@@ -470,11 +489,18 @@ module lpr_hdmi_osd (
             end
         end else begin
             vs_prev <= vs_w;
+            sharp_sync1 <= sharp_profile_i;
+            sharp_sync2 <= sharp_sync1;
+            // HCLK publishes shortly after the rising edge. At the falling
+            // edge the sample has crossed both synchronizer stages.
+            if (!vs_w && vs_prev)
+                s_sharp_profile <= sharp_sync2;
             if (vs_w && !vs_prev) begin
                 s_osd_en  <= osd_en_i;
                 s_cam_act <= cam_active_i;
                 s_hil_mod <= hil_fb_mode_i;
                 s_use_tpg <= tpg_en_i || ((!cam_active_i) && (!hil_fb_mode_i));
+                s_use_hd  <= cam_active_i && hd_ready_i && (!hil_fb_mode_i) && (!tpg_en_i);
                 s_n_box   <= (osd_n_box_i > 3'd4) ? 3'd4 : osd_n_box_i;
                 // Scale 320x240 -> 1280x720 (x * 4, y * 3) + precompute label bounds
                 sx0[0] <= {box_x0_flat_i[8:0],   2'b00};
@@ -522,6 +548,9 @@ module lpr_hdmi_osd (
     reg        hs_d2, vs_d2, de_d2;
     reg [10:0] vx_d1, vx_d2;
     reg [9:0]  vy_d1, vy_d2;
+    reg        hd_feed_d1;
+    reg [10:0] hd_x_d1;
+    reg [9:0]  hd_y_d1;
 
     always @(posedge video_clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -530,12 +559,18 @@ module lpr_hdmi_osd (
             hs_d2 <= 1'b0; vs_d2 <= 1'b0; de_d2 <= 1'b0;
             vx_d1 <= 11'd0; vy_d1 <= 10'd0;
             vx_d2 <= 11'd0; vy_d2 <= 10'd0;
+            hd_feed_d1 <= 1'b0;
+            hd_x_d1 <= 11'd0;
+            hd_y_d1 <= 10'd0;
         end else begin
             fb_rd_addr_o <= y_fb_mul320 + {8'd0, vx[10:2]};
             hs_d1 <= hs_w;  vs_d1 <= vs_w;  de_d1 <= de_w;
             vx_d1 <= vx;    vy_d1 <= vy;
             hs_d2 <= hs_d1; vs_d2 <= vs_d1; de_d2 <= de_d1;
             vx_d2 <= vx_d1; vy_d2 <= vy_d1;
+            hd_feed_d1 <= hd_feed_de;
+            hd_x_d1 <= h_cnt[10:0] - (H_START[10:0] - 11'd1);
+            hd_y_d1 <= v_cnt[9:0] - (V_START[9:0] - 10'd1);
         end
     end
 
@@ -621,14 +656,14 @@ module lpr_hdmi_osd (
             6'd15: hud_char = " ";
             6'd16: hud_char = "-";
             6'd17: hud_char = " ";
-            6'd18: hud_char = s_cam_act ? "C" : (s_hil_mod ? "H" : "N");
-            6'd19: hud_char = s_cam_act ? "A" : (s_hil_mod ? "I" : "O");
-            6'd20: hud_char = s_cam_act ? "M" : (s_hil_mod ? "L" : " ");
-            6'd21: hud_char = s_cam_act ? " " : (s_hil_mod ? " " : "C");
-            6'd22: hud_char = s_cam_act ? "L" : (s_hil_mod ? "O" : "A");
-            6'd23: hud_char = s_cam_act ? "I" : (s_hil_mod ? "K" : "M");
-            6'd24: hud_char = s_cam_act ? "V" : " ";
-            6'd25: hud_char = s_cam_act ? "E" : " ";
+            6'd18: hud_char = s_use_hd ? "7" : (s_cam_act ? "C" : (s_hil_mod ? "H" : "N"));
+            6'd19: hud_char = s_use_hd ? "2" : (s_cam_act ? "A" : (s_hil_mod ? "I" : "O"));
+            6'd20: hud_char = s_use_hd ? "0" : (s_cam_act ? "M" : (s_hil_mod ? "L" : " "));
+            6'd21: hud_char = s_use_hd ? "P" : (s_cam_act ? " " : (s_hil_mod ? " " : "C"));
+            6'd22: hud_char = s_use_hd ? " " : (s_cam_act ? "L" : (s_hil_mod ? "O" : "A"));
+            6'd23: hud_char = s_use_hd ? "H" : (s_cam_act ? "I" : (s_hil_mod ? "K" : "M"));
+            6'd24: hud_char = s_use_hd ? "D" : (s_cam_act ? "V" : " ");
+            6'd25: hud_char = s_use_hd ? " " : (s_cam_act ? "E" : " ");
             default: hud_char = " ";
         endcase
     end
@@ -731,6 +766,30 @@ module lpr_hdmi_osd (
     wire font_pix = font_bits[3'd7 - osd_col_d3];
 
     // -------------------------------------------------------------------------
+    // 4c. Real-Time 1280x720 RGB565 3x3 Unsharp-Mask Sharpening Filter
+    //     Input aligned to the prefetched raster in Cycle 1
+    //     Output aligned to Cycle 3 (de_d3, hs_d3, vs_d3, hit_*_d3, font_pix)
+    // -------------------------------------------------------------------------
+    wire [7:0] shp_r8, shp_g8, shp_b8;
+    lpr_sharpen_3x3 u_sharpen (
+        .clk   (video_clk),
+        .rst_n (rst_n),
+        .en_i  (s_sharp_profile != 2'd0),
+        .soft_i(s_sharp_profile == 2'd1),
+        .de_i  (hd_feed_d1 && s_use_hd),
+        .vx_i  (hd_x_d1),
+        .vy_i  (hd_y_d1),
+        .pix_i (hd_pix_data_i),
+        .r8_o  (shp_r8),
+        .g8_o  (shp_g8),
+        .b8_o  (shp_b8)
+    );
+
+    wire [7:0] vid_r_d3 = s_use_hd ? shp_r8 : base_r_d3;
+    wire [7:0] vid_g_d3 = s_use_hd ? shp_g8 : base_g_d3;
+    wire [7:0] vid_b_d3 = s_use_hd ? shp_b8 : base_b_d3;
+
+    // -------------------------------------------------------------------------
     // 5. Stage 3: Final RGB Compositor Output Register (clean >140 MHz timing)
     // -------------------------------------------------------------------------
     always @(posedge video_clk or negedge rst_n) begin
@@ -755,9 +814,9 @@ module lpr_hdmi_osd (
                     rgb_g_o <= 8'd255;
                     rgb_b_o <= 8'd80;
                 end else begin
-                    rgb_r_o <= {2'b00, base_r_d3[7:2]};
-                    rgb_g_o <= {2'b00, base_g_d3[7:2]} + 8'd12;
-                    rgb_b_o <= {2'b00, base_b_d3[7:2]} + 8'd24;
+                    rgb_r_o <= {2'b00, vid_r_d3[7:2]};
+                    rgb_g_o <= {2'b00, vid_g_d3[7:2]} + 8'd12;
+                    rgb_b_o <= {2'b00, vid_b_d3[7:2]} + 8'd24;
                 end
             end else if (hit_lbl_d3) begin
                 if (font_pix) begin
@@ -774,9 +833,9 @@ module lpr_hdmi_osd (
                 rgb_g_o <= 8'd255;
                 rgb_b_o <= 8'd64;
             end else begin
-                rgb_r_o <= base_r_d3;
-                rgb_g_o <= base_g_d3;
-                rgb_b_o <= base_b_d3;
+                rgb_r_o <= vid_r_d3;
+                rgb_g_o <= vid_g_d3;
+                rgb_b_o <= vid_b_d3;
             end
         end
     end

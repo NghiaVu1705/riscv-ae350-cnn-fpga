@@ -76,13 +76,13 @@ wire DDR3_LOCK;
 wire DDR3_STOP;
 
 
-// Gowin_PLL_AE350 instantiation
+// Gowin_PLL_AE350 instantiation (GW5AST-138B C1-safe clocks)
 Gowin_PLL_AE350 u_Gowin_PLL_AE350
 (
     .clkout0(DDR_CLK),          // 50MHz
-    .clkout1(CORE_CLK),         // 800MHz
-    .clkout2(AHB_CLK),          // 100MHz
-    .clkout3(APB_CLK),          // 100MHz
+    .clkout1(CORE_CLK),         // 400MHz
+    .clkout2(AHB_CLK),          // 50MHz
+    .clkout3(APB_CLK),          // 50MHz
     .clkout4(RTC_CLK),          // 10MHz
     .clkin(CLK),
     .enclk0(1'b1),
@@ -108,6 +108,8 @@ Gowin_PLL_DDR3 u_Gowin_PLL_DDR3
 
 wire ae350_rstn;                    // AE350 power on and hardware reset in
 wire ddr3_rstn;                     // DDR3 memory reset in
+reg [1:0] ddr3_phy_reset_sync;
+reg       ddr3_reset_release;
 wire ddr3_init_completed;           // DDR3 memory initialized completed
 
 assign DDR3_INIT = ~ddr3_init_completed;
@@ -123,6 +125,22 @@ key_debounce u_key_debounce_ddr3
     .rstn(1'b1)
 );
 
+// Preserve asynchronous assertion. The debouncer releases on CLK's rising
+// edge; stage release on its falling edge to give the related 50 MHz PLL
+// clock half a period of removal margin at both synchronizer clear pins.
+always @(negedge CLK or negedge ddr3_rstn) begin
+    if (!ddr3_rstn)
+        ddr3_reset_release <= 1'b0;
+    else
+        ddr3_reset_release <= 1'b1;
+end
+
+always @(posedge DDR3_CLK_IN or negedge ddr3_reset_release) begin
+    if (!ddr3_reset_release)
+        ddr3_phy_reset_sync <= 2'b00;
+    else
+        ddr3_phy_reset_sync <= {ddr3_phy_reset_sync[0], 1'b1};
+end
 
 // key_debounce instantiation
 // AE350 power on and hardware reset in key debounce
@@ -228,7 +246,29 @@ lpr_cnn_accel_top u_lpr_cnn_accel
     .vid_reg_rdata32_i(vid_reg_rdata32)
 );
 
-// OV5640 PMOD1+PMOD2 Camera + 40-BSRAM 320x240 FB + Dual-HDMI 720p60 OSD
+// OV5640 PMOD1+PMOD2 Camera + 40-BSRAM 320x240 AI FB + 1280x720 RGB565 DDR3 VFB + Dual-HDMI OSD
+wire         vfb_ddr_clk;
+wire         vfb_ddr_rstn;
+wire         vfb_cmd_ready;
+wire         vfb_wr_data_rdy;
+wire         vfb_rd_req;
+wire         vfb_urgent;
+wire         vfb_snapshot_valid;
+wire [1:0]   vfb_snapshot_bank;
+wire         vfb_rd_grant;
+wire         vfb_rd_done;
+wire         vfb_rd_cmd_en;
+wire [28:0]  vfb_rd_addr;
+wire         vfb_rd_valid;
+wire [255:0] vfb_rd_data;
+wire         vfb_wr_req;
+wire         vfb_wr_grant;
+wire         vfb_wr_done;
+wire         vfb_wr_cmd_en;
+wire         vfb_wr_dat_en;
+wire [28:0]  vfb_wr_addr;
+wire [255:0] vfb_wr_data;
+
 lpr_video_hdmi_top u_lpr_video_hdmi
 (
     .clk_50m         (CLK),
@@ -261,6 +301,27 @@ lpr_video_hdmi_top u_lpr_video_hdmi
     .tmds_clk_n_1    (tmds_clk_n_1),
     .tmds_d_p_1      (tmds_d_p_1),
     .tmds_d_n_1      (tmds_d_n_1),
+    .vfb_ddr_clk     (vfb_ddr_clk),
+    .vfb_ddr_rstn    (vfb_ddr_rstn),
+    .vfb_cmd_ready   (vfb_cmd_ready),
+    .vfb_wr_data_rdy (vfb_wr_data_rdy),
+    .vfb_rd_req      (vfb_rd_req),
+    .vfb_urgent      (vfb_urgent),
+    .vfb_snapshot_valid(vfb_snapshot_valid),
+    .vfb_snapshot_bank (vfb_snapshot_bank),
+    .vfb_rd_grant    (vfb_rd_grant),
+    .vfb_rd_done     (vfb_rd_done),
+    .vfb_rd_cmd_en   (vfb_rd_cmd_en),
+    .vfb_rd_addr     (vfb_rd_addr),
+    .vfb_rd_valid    (vfb_rd_valid),
+    .vfb_rd_data     (vfb_rd_data),
+    .vfb_wr_req      (vfb_wr_req),
+    .vfb_wr_grant    (vfb_wr_grant),
+    .vfb_wr_done     (vfb_wr_done),
+    .vfb_wr_cmd_en   (vfb_wr_cmd_en),
+    .vfb_wr_dat_en   (vfb_wr_dat_en),
+    .vfb_wr_addr     (vfb_wr_addr),
+    .vfb_wr_data     (vfb_wr_data),
     .cam_active_o    (cam_active),
     .tmds_lock_o     (tmds_lock)
 );
@@ -272,7 +333,7 @@ gw_ahb_ddr3_top u_gw_ahb_ddr3_top
     // DDR3 I/F
     .DDR3_MEMORY_CLK(DDR3_MEMORY_CLK),  // Memory clock 400MHz
     .DDR3_CLK_IN(DDR3_CLK_IN),          // Clock input 50MHz
-    .DDR3_RSTN(ddr3_rstn),              // Reset input
+    .DDR3_RSTN(ddr3_phy_reset_sync[1]), // Synchronous release on DDR3_CLK_IN
     .DDR3_LOCK(DDR3_LOCK),              // PLL lock
     .DDR3_STOP(DDR3_STOP),              // PLL stop
     .DDR3_INIT(ddr3_init_completed),    // Initialized
@@ -304,7 +365,29 @@ gw_ahb_ddr3_top u_gw_ahb_ddr3_top
     .HWDATA(DDR_HWDATA),
     .HREADY_O(s0_ddr_hready_out),
     .HRESP(s0_ddr_hresp),
-    .HRDATA(s0_ddr_hrdata)
+    .HRDATA(s0_ddr_hrdata),
+    // 256-bit HD Video Framebuffer Sideband
+    .VFB_DDR_CLK(vfb_ddr_clk),
+    .VFB_DDR_RSTN(vfb_ddr_rstn),
+    .VFB_CMD_READY(vfb_cmd_ready),
+    .VFB_WR_DATA_RDY(vfb_wr_data_rdy),
+    .VFB_RD_REQ(vfb_rd_req),
+    .VFB_URGENT(vfb_urgent),
+    .VFB_SNAPSHOT_VALID(vfb_snapshot_valid),
+    .VFB_SNAPSHOT_BANK(vfb_snapshot_bank),
+    .VFB_RD_GRANT(vfb_rd_grant),
+    .VFB_RD_DONE(vfb_rd_done),
+    .VFB_RD_CMD_EN(vfb_rd_cmd_en),
+    .VFB_RD_ADDR(vfb_rd_addr),
+    .VFB_RD_VALID(vfb_rd_valid),
+    .VFB_RD_DATA(vfb_rd_data),
+    .VFB_WR_REQ(vfb_wr_req),
+    .VFB_WR_GRANT(vfb_wr_grant),
+    .VFB_WR_DONE(vfb_wr_done),
+    .VFB_WR_CMD_EN(vfb_wr_cmd_en),
+    .VFB_WR_DAT_EN(vfb_wr_dat_en),
+    .VFB_WR_ADDR(vfb_wr_addr),
+    .VFB_WR_DATA(vfb_wr_data)
 );
 
 

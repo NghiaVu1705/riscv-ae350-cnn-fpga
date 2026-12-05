@@ -3,12 +3,14 @@
 ## 1. Phân chia Phần cứng / Phần mềm (HW/SW Co-Design)
 
 Hệ thống tách bạch rõ rệt theo nguyên tắc tối ưu PPA trên board **Sipeed Tang Mega 138K Pro (`GW5AST-LV138FPG676AC1/I0`)**:
-- **Lõi cứng RISC-V AE350 (Andes A25 @ 800 MHz, XIP từ SPI Flash `@ 0x600000`):**
+- **Lõi cứng RISC-V AE350 (Andes A25 @ 400 MHz, AHB/APB/DDR = 50 MHz chuẩn C1, XIP từ SPI Flash `@ 0x600000`):**
   - Chạy firmware biên dịch trực tiếp từ Python (`Compilation_Tools/py2bin.py` → `lpr_ae350_app.bin`) hoặc C bare-metal (`src_ae350/build/lpr_firmware.bin`).
-  - Đảm nhiệm điều phối hệ thống: giao tiếp UART2 (giao thức nhị phân CRC16), tiền xử lý ảnh nguyên thuần (`resize 320×240→160×128`, `crop+resize→160×48`, zero-center `^ 0x80`), nạp/điều khiển khối tăng tốc CNN qua 64-bit AHB MMIO (`0x4000_0000`), giải mã hộp PlateNet (`LUT sigmoid/exp + NMS`), và giải mã chuỗi `PlateOCR_CTC` (greedy CTC 31 lớp).
-- **Fabric FPGA Verilog RTL (`ae350_customized_demo/src/lpr_accel/` & `src/video_hdmi/`):**
-  - **Bộ tăng tốc CNN (`0x4000_0000..0x4007_FFFF`):** Đảm nhiệm 100% phép nhân-cộng CNN (`61,55M MAC/khung` cho cả 2 mạng) với **16×9 PE song song (144 MAC/chu kỳ)**, bộ điều phối đa lớp tự trị, line-buffer BSRAM, on-the-fly MaxPool 2×2 và bộ requantize 48-bit chia sẻ 1 DSP.
-  - **Luồng Camera OV5640 PMOD1+PMOD2 + Dual-HDMI 720p60 OSD (`0x4008_0000..0x400A_00FF`):** Cấu hình OV5640 720p30 tự động qua SCCB + watchdog phục hồi (`ov5640_cfg`), lấy mẫu `1280×720 → 320×240` RGB332 qua Async CDC FIFO (1 BSRAM) vào Dual-Clock Framebuffer **40 BSRAM (`32+8 DPB`)**; Port A cho AE350 đọc trực tiếp mức xám BT.601 (hoặc ghi ảnh HIL), Port B xuất **Dual-HDMI `1280×720@60Hz`** (`DVI_TX_Top` HDMI0 + HDMI1) kèm lớp **OSD thời gian thực** vẽ khung xanh + chữ biển số (`font 8×8` LUT, 0 BSRAM).
+  - Đảm nhiệm điều phối hệ thống: giao tiếp UART2 (`P15`/`N16` qua USB-C BL616, `115200 8N1`), tiền xử lý ảnh nguyên thuần (`lấy mẫu detector 160×128`, `crop+resize→160×48`, zero-center `^ 0x80`), nạp/điều khiển khối tăng tốc CNN qua 64-bit AHB MMIO (`0x0100_0000`), giải mã hộp PlateNet (`LUT sigmoid/exp + NMS`), và giải mã chuỗi `PlateOCR_CTC` (greedy CTC 31 lớp).
+- **Fabric FPGA Verilog RTL (`ae350_customized_demo/src/lpr_accel/`, `src/ddr3_memory/`, `src/video_hdmi/`):**
+  - **Bộ tăng tốc CNN (`0x0100_0000..0x0107_FFFF`):** Đảm nhiệm 100% phép nhân-cộng CNN (`61,55M MAC/khung` cho cả 2 mạng) với **16×9 PE song song (144 MAC/chu kỳ)**, bộ điều phối đa lớp tự trị, line-buffer BSRAM, on-the-fly MaxPool 2×2 và bộ requantize 48-bit chia sẻ 1 DSP.
+  - **Luồng hiển thị 720p RGB565 và lọc nét 3×3 (`lpr_ddr_vfb` + `lpr_sharpen_3x3`).** OV5640 ghi khung `1280×720` vào bốn bank trên DDR3. Trọng tài xét mức đầy FIFO để ưu tiên video khi cần và giới hạn số burst liên tiếp khi CPU chờ. HDMI đọc trước một dòng và một cột để đầu ra bộ lọc khớp tọa độ OSD đến cả các biên ảnh. Khung camera lỗi bị loại tại VSYNC, giữ khung hiển thị tốt gần nhất.
+  - **Nhận diện trực tiếp.** AE350 giữ một khung RGB565 qua `VID_SNAPSHOT`, lấy mẫu đầu vào detector 160×128, rồi đổi tọa độ hộp sang ảnh 1280×720 và cắt ra đầu vào OCR 160×48. Giao diện HIL và bitstream thế hệ trước dùng ảnh 320×240.
+  - **Lịch quét.** Ba trong bốn khung được xử lý ưu tiên cửa sổ 640×360 ở giữa. Khung thứ tư ưu tiên toàn cảnh. Nếu lượt đầu cho 0 hộp, detector thử góc nhìn còn lại trên cùng khung. Hộp ở vùng giữa được quy về tọa độ toàn cảnh trước khi OCR đọc pixel và OSD vẽ lên LCD.
 
 ---
 
@@ -16,32 +18,33 @@ Hệ thống tách bạch rõ rệt theo nguyên tắc tối ưu PPA trên board
 
 ```text
                        +-------------------------------------------+
-  SPI Flash (16 MB) -->|  RiscV_AE350_SOC_Top (Andes A25 @ 800MHz) |--> UART2 (U16/V16)
+  SPI Flash (16 MB) -->|  RiscV_AE350_SOC_Top (Andes A25 @ 400MHz) |--> UART2 (P15/N16 BL616)
   @ 0x000000: .fs      |  I-cache ON · ILM 64 KB · DLM 64 KB       |--> GPIO LED[3:0] / KEY[2:0]
-  @ 0x600000: .bin     |  PLL_R[0] (800/100/50 MHz)                |
+  @ 0x600000: .bin     |  PLL_R[0] (400/50/50/50/10 MHz C1-safe)   |
   @ 0x700000: LPRW     +---------------------+---------------------+
                                              | 64-bit AHB Master (DDR_HCLK = 50 MHz)
                                              v
                        +-------------------------------------------+
                        |      ahb64_interconnect_2s (Decoder/Mux)  |
                        +-------------+-----------------------------+
-              HADDR[30]=0            |                             | HADDR[30]=1
-        (0x0000_0000 - 0x3FFF_FFFF)  |                             | (0x4000_0000 - 0x400A_00FF)
+              HADDR[24]=0            |                             | HADDR[24]=1
+         (0x0000_0000 - 0x00FF_FFFF) |                             | (0x0100_0000 - 0x010A_00FF)
                                      v                             v
                        +-------------------------+   +----------------------------------------+
-                       |    gw_ahb_ddr3_top      |   |           lpr_cnn_accel_top            |
-                       |   (1 GB DDR3 @ 400MHz)  |   |  + CNN Regs/Desc/Ping/Pong/Weight256K  |
-                       |   PLL_L[0]              |   |  + lpr_cnn_core (16x9 PE, 144 MAC/clk) |
-                       +-------------------------+   +--------------------+-------------------+
-                                                                          | Sideband 0x4008..0x400A
-                                                                          v
+                       | gw_ahb_ddr3_top (3-Lane)|   |           lpr_cnn_accel_top            |
+                       | 1 GB DDR3 @ 400 MHz     |   |  + CNN Regs/Desc/Ping/Pong/Weight256K  |
+                       | AHB (0..16M) + VFB HD   |   |  + lpr_cnn_core (16x9 PE, 144 MAC/clk) |
+                       +------------+------------+   +--------------------+-------------------+
+                                    ^ 256-bit VFB RD/WR (4 bank RGB565)     | Sideband 0x0108..0x010A
+                                    v                                     v
                        +-------------------------+   +----------------------------------------+
                        |  OV5640 (PMOD1 + PMOD2) |-->|          lpr_video_hdmi_top            |
                        |  720p30 RGB565 + SCCB   |   |  + tmds_cam_pll (370.8 / 74.2 / 24.2M) |
-                       +-------------------------+   |  + lpr_cam_capture (4x3 + 1-BSRAM FIFO)|
-                                                     |  + lpr_video_fb (40 BSRAM DPB 320x240) |
-                                                     |  + lpr_hdmi_osd (4 box + text + HUD)   |
-                                                     |  + Dual DVI_TX_Top -> HDMI0 & HDMI1    |
+                       +-------------------------+   |  + lpr_cam_capture (Native HD + 320x240)|
+                                                     |  + lpr_ddr_vfb (4-bank HD VFB)      |
+                                                     |  + lpr_video_fb (HIL 320x240, 40 DPB)   |
+                                                     |  + lpr_sharpen_3x3 (Unsharp 3x3, 4 SDPB)|
+                                                     |  + lpr_hdmi_osd + Dual DVI_TX -> HDMI  |
                                                      +----------------------------------------+
 ```
 

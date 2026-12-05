@@ -22,6 +22,8 @@
         <File path="src/video_hdmi/ov5640_cfg.v" type="file.verilog" enable="1"/>
         <File path="src/video_hdmi/lut_ov5640_rgb565_1280_720.v" type="file.verilog" enable="1"/>
         <File path="src/video_hdmi/lpr_video_fb.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/lpr_ddr_vfb.v" type="file.verilog" enable="1"/>
+        <File path="src/video_hdmi/lpr_sharpen_3x3.v" type="file.verilog" enable="1"/>
         <File path="src/video_hdmi/lpr_cam_capture.v" type="file.verilog" enable="1"/>
         <File path="src/video_hdmi/lpr_hdmi_osd.v" type="file.verilog" enable="1"/>
         <File path="src/video_hdmi/lpr_video_hdmi_top.v" type="file.verilog" enable="1"/>

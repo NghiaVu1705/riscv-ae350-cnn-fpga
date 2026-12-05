@@ -23,6 +23,10 @@ uint16_t lpr_crc16_update(uint16_t crc, uint8_t b);
 
 /* Pure-integer image pre-processing */
 void lpr_rgb565_to_gray(const uint16_t *src, uint8_t *dst, int w, int h);
+void lpr_hd_detector_input(const volatile uint16_t *rgb565, int8_t *dst, int center);
+void lpr_hd_map_center_dets(lpr_det_t *dets, int n_det);
+void lpr_hd_crop_160x48(const volatile uint16_t *rgb565, int x0, int y0,
+                        int x1, int y1, int8_t *dst);
 void lpr_resize_320x240_to_160x128_int8(const uint8_t *src, int8_t *dst);
 void lpr_crop_resize_160x48_int8(const uint8_t *src_320x240,
                                  int x0, int y0, int x1, int y1,

@@ -63,6 +63,29 @@ module lpr_video_hdmi_top (
     output wire [2:0]  tmds_d_p_1,
     output wire [2:0]  tmds_d_n_1,
 
+    // 256-bit DDR3 HD Video Framebuffer Sideband (to gw_ahb_ddr3_top)
+    input  wire         vfb_ddr_clk,
+    input  wire         vfb_ddr_rstn,
+    input  wire         vfb_cmd_ready,
+    input  wire         vfb_wr_data_rdy,
+    output wire         vfb_rd_req,
+    output wire         vfb_urgent,
+    input  wire         vfb_rd_grant,
+    output wire         vfb_rd_done,
+    output wire         vfb_rd_cmd_en,
+    output wire [28:0]  vfb_rd_addr,
+    input  wire         vfb_rd_valid,
+    input  wire [255:0] vfb_rd_data,
+    output wire         vfb_wr_req,
+    input  wire         vfb_wr_grant,
+    output wire         vfb_wr_done,
+    output wire         vfb_wr_cmd_en,
+    output wire         vfb_wr_dat_en,
+    output wire [28:0]  vfb_wr_addr,
+    output wire [255:0] vfb_wr_data,
+    output wire         vfb_snapshot_valid,
+    output wire [1:0]   vfb_snapshot_bank,
+
     // Status outputs
     output wire        cam_active_o,
     output wire        tmds_lock_o
@@ -94,6 +117,8 @@ module lpr_video_hdmi_top (
     reg        reg_hil_fb_mode;
     reg        reg_osd_en;
     reg        reg_tpg_en;
+    reg        reg_sharpen_en;
+    reg [1:0]  reg_sharp_profile;
     reg [2:0]  reg_n_box;
     reg [31:0] reg_osd_stats;
 
@@ -109,21 +134,63 @@ module lpr_video_hdmi_top (
 
     wire       i2c_done, i2c_err, cam_active;
     wire [7:0] frame_cnt;
+    wire       hd_ready_ddr;
+    wire       hd_cam_drop;
+    wire       hd_vid_underflow;
+    // Level handshake. The DDR arbiter and bank ID stay in the same domain.
+    reg        snapshot_request;
+    reg [1:0]  snapshot_req_ddr_sync;
+    reg [1:0]  snapshot_ack_hclk_sync;
+    wire [7:0] snapshot_seq_ddr;
+    reg  [7:0] snapshot_seq_hclk;
+    always @(posedge vfb_ddr_clk or negedge vfb_ddr_rstn) begin
+        if (!vfb_ddr_rstn)
+            snapshot_req_ddr_sync <= 2'b00;
+        else
+            snapshot_req_ddr_sync <= {snapshot_req_ddr_sync[0], snapshot_request};
+    end
     assign cam_active_o = cam_active;
 
     reg [1:0] tmds_lock_sync;
+    reg [1:0] hd_ready_hclk_sync;
+    reg [1:0] hd_ready_vid_sync;
+    reg [1:0] hd_cam_drop_sync;
+    reg [1:0] hd_vid_underflow_sync;
     always @(posedge hclk or negedge hresetn) begin
-        if (!hresetn) tmds_lock_sync <= 2'b00;
-        else          tmds_lock_sync <= {tmds_lock_sync[0], tmds_lock};
+        if (!hresetn) begin
+            tmds_lock_sync     <= 2'b00;
+            hd_ready_hclk_sync <= 2'b00;
+            hd_cam_drop_sync <= 2'b00;
+            hd_vid_underflow_sync <= 2'b00;
+            snapshot_ack_hclk_sync <= 2'b00;
+            snapshot_seq_hclk <= 8'd0;
+        end else begin
+            tmds_lock_sync     <= {tmds_lock_sync[0], tmds_lock};
+            hd_ready_hclk_sync <= {hd_ready_hclk_sync[0], hd_ready_ddr};
+            hd_cam_drop_sync <= {hd_cam_drop_sync[0], hd_cam_drop};
+            hd_vid_underflow_sync <= {hd_vid_underflow_sync[0], hd_vid_underflow};
+            snapshot_ack_hclk_sync <= {snapshot_ack_hclk_sync[0], vfb_snapshot_valid};
+            // Bundled data stays stable through the lease. Software samples
+            // it after the two-stage acknowledgment crosses into HCLK.
+            snapshot_seq_hclk <= snapshot_seq_ddr;
+        end
+    end
+
+    always @(posedge video_clk or negedge hdmi_rst_n) begin
+        if (!hdmi_rst_n) hd_ready_vid_sync <= 2'b00;
+        else             hd_ready_vid_sync <= {hd_ready_vid_sync[0], hd_ready_ddr};
     end
 
     integer si;
     always @(posedge hclk or negedge hresetn) begin
         if (!hresetn) begin
             reg_cam_freeze  <= 1'b0;
+            snapshot_request <= 1'b0;
             reg_hil_fb_mode <= 1'b0;
             reg_osd_en      <= 1'b1;
             reg_tpg_en      <= 1'b0;
+            reg_sharpen_en  <= 1'b1;
+            reg_sharp_profile <= 2'd2;
             reg_n_box       <= 3'd0;
             reg_osd_stats   <= 32'd0;
             for (si = 0; si < 4; si = si + 1) begin
@@ -144,9 +211,11 @@ module lpr_video_hdmi_top (
                     reg_hil_fb_mode <= ahb_wdata32[1];
                     reg_osd_en      <= ahb_wdata32[2];
                     reg_tpg_en      <= ahb_wdata32[3];
+                    reg_sharpen_en  <= ~ahb_wdata32[4]; // default 0 in SW keeps sharpen ON (1=disable)
                 end
                 6'h02: reg_n_box     <= ahb_wdata32[2:0];
                 6'h03: reg_osd_stats <= ahb_wdata32;
+                6'h20: snapshot_request <= ahb_wdata32[0];
                 // Slot 0: 0x10..0x24 (word idx 4..9)
                 6'h04: begin reg_x0[0] <= ahb_wdata32[8:0];  reg_y0[0] <= ahb_wdata32[23:16]; end
                 6'h05: begin reg_x1[0] <= ahb_wdata32[8:0];  reg_y1[0] <= ahb_wdata32[23:16]; end
@@ -175,6 +244,7 @@ module lpr_video_hdmi_top (
                 6'h1C: reg_t0[3] <= ahb_wdata32;
                 6'h1D: reg_t1[3] <= ahb_wdata32;
                 6'h1E: reg_t2[3] <= ahb_wdata32;
+                6'h21: reg_sharp_profile <= ahb_wdata32[1] ? 2'd2 : ahb_wdata32[1:0];
                 default: ;
             endcase
         end
@@ -182,43 +252,116 @@ module lpr_video_hdmi_top (
 
     always @(*) begin
         case (ahb_reg_addr[7:2])
-            6'h00: ahb_reg_rdata32 = {28'd0, reg_tpg_en, reg_osd_en, reg_hil_fb_mode, reg_cam_freeze};
-            6'h01: ahb_reg_rdata32 = {16'hCA56, frame_cnt, 4'd0, cam_active, tmds_lock_sync[1], i2c_err, i2c_done};
+            6'h00: ahb_reg_rdata32 = {27'd0, ~reg_sharpen_en, reg_tpg_en, reg_osd_en, reg_hil_fb_mode, reg_cam_freeze};
+            6'h01: ahb_reg_rdata32 = {16'hCA56, frame_cnt, 1'b0, hd_vid_underflow_sync[1],
+                                    hd_cam_drop_sync[1], hd_ready_hclk_sync[1], cam_active,
+                                    tmds_lock_sync[1], i2c_err, i2c_done};
             6'h02: ahb_reg_rdata32 = {29'd0, reg_n_box};
             6'h03: ahb_reg_rdata32 = reg_osd_stats;
+            6'h21: ahb_reg_rdata32 = {16'h5348, 14'd0, reg_sharp_profile};
+            6'h20: ahb_reg_rdata32 = {16'h4844, snapshot_seq_hclk, 7'd0, snapshot_ack_hclk_sync[1]};
             default: ahb_reg_rdata32 = 32'd0;
         endcase
     end
 
     // -------------------------------------------------------------------------
-    // 3. OV5640 Capture + 40-BSRAM Dual-Clock Framebuffer
+    // 3. OV5640 Capture + 40-BSRAM 320x240 AI FB + 1280x720 RGB565 DDR3 VFB
     // -------------------------------------------------------------------------
     wire        cam_fb_we;
     wire [16:0] cam_fb_addr;
     wire [7:0]  cam_fb_data;
     wire        cam_paused = ahb_fb_req | reg_cam_freeze | reg_hil_fb_mode;
 
+    wire        cam_hd_rst_n;
+    wire        cam_hd_vsync;
+    wire        cam_hd_frame_bad;
+    wire        cam_hd_pix_vld;
+    wire [15:0] cam_hd_pix_data;
+
     lpr_cam_capture u_cam_cap (
-        .clk_50m      (clk_50m),
-        .rst_n        (rst_n),
-        .hclk         (hclk),
-        .hresetn      (hresetn),
-        .fb_busy_i    (cam_paused),
-        .fb_we_o      (cam_fb_we),
-        .fb_addr_o    (cam_fb_addr),
-        .fb_data_o    (cam_fb_data),
-        .i2c_done_o   (i2c_done),
-        .i2c_err_o    (i2c_err),
-        .cam_active_o (cam_active),
-        .frame_cnt_o  (frame_cnt),
-        .cmos_scl     (cmos_scl),
-        .cmos_sda     (cmos_sda),
-        .cmos_vsync   (cmos_vsync),
-        .cmos_href    (cmos_href),
-        .cmos_pclk    (cmos_pclk),
-        .cmos_db      (cmos_db),
-        .cmos_rst_n   (cmos_rst_n),
-        .cmos_pwdn    (cmos_pwdn)
+        .clk_50m       (clk_50m),
+        .rst_n         (rst_n),
+        .hclk          (hclk),
+        .hresetn       (hresetn),
+        .fb_busy_i     (cam_paused),
+        .fb_we_o       (cam_fb_we),
+        .fb_addr_o     (cam_fb_addr),
+        .fb_data_o     (cam_fb_data),
+        .i2c_done_o    (i2c_done),
+        .i2c_err_o     (i2c_err),
+        .cam_active_o  (cam_active),
+        .frame_cnt_o   (frame_cnt),
+        .hd_rst_n_o    (cam_hd_rst_n),
+        .hd_vsync_o    (cam_hd_vsync),
+        .hd_frame_bad_o(cam_hd_frame_bad),
+        .hd_pix_vld_o  (cam_hd_pix_vld),
+        .hd_pix_data_o (cam_hd_pix_data),
+        .cmos_scl      (cmos_scl),
+        .cmos_sda      (cmos_sda),
+        .cmos_vsync    (cmos_vsync),
+        .cmos_href     (cmos_href),
+        .cmos_pclk     (cmos_pclk),
+        .cmos_db       (cmos_db),
+        .cmos_rst_n    (cmos_rst_n),
+        .cmos_pwdn     (cmos_pwdn)
+    );
+
+    wire        hdmi_hd_vs;
+    // Snapshot the MMIO controls at the start of HDMI vertical sync. The
+    // payload remains stable through the five-line pulse and the active scan.
+    reg [2:0] sharp_vs_sync;
+    reg [1:0] sharp_frame_profile;
+    always @(posedge hclk or negedge hresetn) begin
+        if (!hresetn) begin
+            sharp_vs_sync       <= 3'b000;
+            sharp_frame_profile <= 2'd2;
+        end else begin
+            sharp_vs_sync <= {sharp_vs_sync[1:0], hdmi_hd_vs};
+            if (sharp_vs_sync[1] && !sharp_vs_sync[2])
+                sharp_frame_profile <= reg_sharpen_en ? reg_sharp_profile : 2'd0;
+        end
+    end
+    wire        hdmi_hd_rd_en;
+    wire [15:0] hdmi_hd_pix_data;
+
+    lpr_ddr_vfb u_ddr_vfb (
+        .cam_clk         (cmos_pclk),
+        .cam_rst_n       (cam_hd_rst_n),
+        .cam_vsync       (cam_hd_vsync),
+        .cam_frame_bad   (cam_hd_frame_bad),
+        .cam_pix_vld     (cam_hd_pix_vld),
+        .cam_pix_data    (cam_hd_pix_data),
+        .vid_clk         (video_clk),
+        .vid_rst_n       (hdmi_rst_n),
+        .vid_vsync       (hdmi_hd_vs),
+        .vid_de          (hdmi_hd_rd_en),
+        .vid_pix_data    (hdmi_hd_pix_data),
+        .hd_ready_o      (hd_ready_ddr),
+        .snapshot_req_i  (snapshot_req_ddr_sync[1]),
+        .snapshot_valid_o(vfb_snapshot_valid),
+        .snapshot_bank_o (vfb_snapshot_bank),
+        .snapshot_seq_o  (snapshot_seq_ddr),
+        .cam_drop_o      (hd_cam_drop),
+        .vid_underflow_o (hd_vid_underflow),
+        .ddr_clk         (vfb_ddr_clk),
+        .ddr_rst_n       (vfb_ddr_rstn),
+        .vfb_rd_req      (vfb_rd_req),
+        .vfb_urgent      (vfb_urgent),
+        .vfb_rd_grant    (vfb_rd_grant),
+        .vfb_rd_done     (vfb_rd_done),
+        .vfb_rd_cmd_en   (vfb_rd_cmd_en),
+        .vfb_rd_addr     (vfb_rd_addr),
+        .ddr_cmd_ready   (vfb_cmd_ready),
+        .ddr_rd_valid    (vfb_rd_valid),
+        .ddr_rd_data     (vfb_rd_data),
+        .vfb_wr_req      (vfb_wr_req),
+        .vfb_wr_grant    (vfb_wr_grant),
+        .vfb_wr_done     (vfb_wr_done),
+        .vfb_wr_cmd_en   (vfb_wr_cmd_en),
+        .vfb_wr_dat_en   (vfb_wr_dat_en),
+        .vfb_wr_addr     (vfb_wr_addr),
+        .vfb_wr_data     (vfb_wr_data),
+        .ddr_wr_data_rdy (vfb_wr_data_rdy)
     );
 
     // Extract active byte from 32-bit AHB write (for HIL grayscale display on HDMI)
@@ -276,6 +419,11 @@ module lpr_video_hdmi_top (
         .rst_n          (hdmi_rst_n),
         .fb_rd_addr_o   (hdmi_fb_addr),
         .fb_rd_data_i   (hdmi_fb_data),
+        .hd_vs_o        (hdmi_hd_vs),
+        .hd_rd_en_o     (hdmi_hd_rd_en),
+        .hd_pix_data_i  (hdmi_hd_pix_data),
+        .hd_ready_i     (hd_ready_vid_sync[1]),
+        .sharp_profile_i(sharp_frame_profile),
         .osd_en_i       (reg_osd_en),
         .tpg_en_i       (reg_tpg_en),
         .cam_active_i   (cam_active),

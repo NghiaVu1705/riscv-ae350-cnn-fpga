@@ -20,42 +20,47 @@ DDR_WORK_BOXES   = 0x00020000    # Mảng box ứng viên & sau NMS (mỗi box 2
 DDR_RESP_BUF     = 0x00030000    # Bộ đệm gói phản hồi UART2 (4 KB)
 DDR_TEST_BASE    = 0x00100000    # Vùng test 256 KB DDR3
 
-CNN_BASE         = 0x40000000    # Khối tăng tốc CNN 16x9 PE (AHB Slave 1)
-CNN_REG_CTRL     = 0x40000000    # W: bit0=start, bit1=soft_rst
-CNN_REG_STATUS   = 0x40000004    # R/W1C: bit0=busy, bit1=done, [31:16]=0xA350
-CNN_REG_DESCBASE = 0x40000008    # R/W: lớp bắt đầu (0=Det, 6=OCR)
-CNN_REG_NLAYER   = 0x4000000C    # R/W: số lớp (6=Det, 7=OCR)
-CNN_REG_CYCLES   = 0x40000010    # R: số chu kỳ 100 MHz
-CNN_REG_MACS     = 0x40000014    # R: tổng số phép MAC
-CNN_REG_VERSION  = 0x40000018    # R: 0x01001009 (v1.0, 16x9 PE)
-CNN_REG_SCRATCH  = 0x4000001C    # R/W: thanh ghi test bus
-CNN_DESC_RAM     = 0x40010000    # 1 KB Layer Descriptor RAM
-CNN_PING_RAM     = 0x40020000    # 64 KB Ping Fmap BSRAM
-CNN_PONG_RAM     = 0x40030000    # 64 KB Pong Fmap BSRAM
-CNN_WEIGHT_RAM   = 0x40040000    # 256 KB Weight + Q-Param BSRAM
+CNN_BASE         = 0x01000000    # Khối tăng tốc CNN 16x9 PE (AHB Slave 1, bit 24)
+CNN_REG_CTRL     = 0x01000000    # W: bit0=start, bit1=soft_rst
+CNN_REG_STATUS   = 0x01000004    # R/W1C: bit0=busy, bit1=done, [31:16]=0xA350
+CNN_REG_DESCBASE = 0x01000008    # R/W: lớp bắt đầu (0=Det, 6=OCR)
+CNN_REG_NLAYER   = 0x0100000C    # R/W: số lớp (6=Det, 7=OCR)
+CNN_REG_CYCLES   = 0x01000010    # R: số chu kỳ 50 MHz
+CNN_REG_MACS     = 0x01000014    # R: tổng số phép MAC
+CNN_REG_VERSION  = 0x01000018    # R: 0x01001009 (v1.0, 16x9 PE)
+CNN_REG_SCRATCH  = 0x0100001C    # R/W: thanh ghi test bus
+CNN_DESC_RAM     = 0x01010000    # 1 KB Layer Descriptor RAM
+CNN_PING_RAM     = 0x01020000    # 64 KB Ping Fmap BSRAM
+CNN_PONG_RAM     = 0x01030000    # 64 KB Pong Fmap BSRAM
+CNN_WEIGHT_RAM   = 0x01040000    # 256 KB Weight + Q-Param BSRAM
 
 # Bộ thu Camera OV5640 PMOD1+PMOD2 + Dual-HDMI 720p60 OSD (cùng bus AHB Slave 1)
-VID_FB_BASE      = 0x40080000    # 320x240 FB (đọc: Gray8 từ RGB332; ghi HIL: Gray8->RGB332)
-VID_CTRL         = 0x400A0000    # b0=cam_freeze, b1=hil_fb_mode, b2=osd_en, b3=tpg_en
-VID_STATUS       = 0x400A0004    # b0=i2c_done, b1=i2c_err, b2=tmds_lock, b3=cam_act, [15:8]=fcnt
-VID_OSD_NBOX     = 0x400A0008    # [2:0] số biển hiển thị (0..4)
-VID_OSD_STATS    = 0x400A000C    # thống kê ms / fps
-VID_OSD_SLOT0    = 0x400A0010    # 4 slot, bước 0x1C (28 B): x0/y0, x1/y1, sc/len, txt[12]
+VID_FB_BASE      = 0x01080000    # 320x240 FB (đọc: Gray8 từ RGB332; ghi HIL: Gray8->RGB332)
+VID_HD_FRAME     = 0x00E00000    # Pinned read-only 1280x720 RGB565 aperture
+VID_SNAPSHOT     = 0x010A0080    # [31:16]=0x4844; write request/read ACK at bit 0
+VID_SHARP        = 0x010A0084    # [31:16]=0x5348; profiles 0..2
+VID_CTRL         = 0x010A0000    # b0=cam_freeze, b1=hil_fb_mode, b2=osd_en, b3=tpg_en
+VID_STATUS       = 0x010A0004    # b0=i2c_done, b1=i2c_err, b2=tmds_lock, b3=cam_act, [15:8]=fcnt
+VID_OSD_NBOX     = 0x010A0008    # [2:0] số biển hiển thị (0..4)
+VID_OSD_STATS    = 0x010A000C    # thống kê ms / fps
+VID_OSD_SLOT0    = 0x010A0010    # 4 slot, bước 0x1C (28 B): x0/y0, x1/y1, sc/len, txt[12]
 
 # Ảnh lpr_weights.bin tùy chọn nạp sẵn trong SPI Flash @ 0x700000 (CPU XIP 0x80100000)
 FLASH_LPRW_BASE  = 0x80100000
 LPRW_MAGIC       = 0x5752504C    # "LPRW" little-endian
 DDR_STATE_WREADY = 0x0002FF00    # Cờ weights_ready trong DDR3 (0/1)
+DDR_STATE_HD_RUNS = 0x0002FF0C   # Advances only when a newly pinned frame is inferred
+DDR_STATE_HDSEQ  = 0x0002FF08    # Last inferred complete frame, 256 at startup
 DDR_STATE_FCNT   = 0x0002FF04    # frame_cnt camera đã xử lý gần nhất
 
-UART2_BASE       = 0xF0300000    # ATCUART100 (TXD=U16, RXD=V16)
+UART2_BASE       = 0xF0300000    # ATCUART100 (TXD=P15, RXD=N16 trên BL616 USB-C)
 UART_RBR_THR     = 0xF0300020    # DLAB=0: RBR/THR · DLAB=1: DLL
 UART_IER_DLM     = 0xF0300024    # DLAB=0: IER     · DLAB=1: DLM
 UART_FCR         = 0xF0300028    # FIFO control
 UART_LCR         = 0xF030002C    # Line control
 UART_MCR         = 0xF0300030    # Modem control
 UART_LSR         = 0xF0300034    # Line status (bit0=DR, bit5=THRE)
-UART_DIV_115200  = 54            # 100 MHz / (16 * 115200) = 54.25
+UART_DIV_115200  = 27            # GW5AST AE350 UART2 APB_CLK=50 MHz: 50e6/(16*27)=115741 (0.47%)
 
 GPIO_BASE        = 0xF0700000
 GPIO_DIR         = 0xF0700028
@@ -251,6 +256,12 @@ def uart_log_status():
     uart_put_u32(shr_u(vst, 2) & 1)
     uart_puts(" cam=")
     uart_put_u32(shr_u(vst, 3) & 1)
+    uart_puts(" hd=")
+    uart_put_u32(shr_u(vst, 4) & 1)
+    sharp = mem32[VID_SHARP]
+    if shr_u(sharp, 16) == 0x5348:
+        uart_puts(" sharp=")
+        uart_put_u32(sharp & 3)
     uart_puts(" fcnt=")
     uart_put_u32(shr_u(vst, 8) & 0xFF)
     uart_puts(" weights=")
@@ -368,6 +379,64 @@ def ddr3_selftest(n_words):
 # =============================================================================
 # 3. Tiền xử lý ảnh số nguyên thuần (Mốc 2)
 # =============================================================================
+def acquire_hd_frame():
+    # Complete any earlier release before asserting a new request.
+    mem32[VID_SNAPSHOT] = 0
+    for i in range(1024):
+        if (mem32[VID_SNAPSHOT] & 1) == 0:
+            break
+    if (mem32[VID_SNAPSHOT] & 1) != 0:
+        return 0
+    mem32[VID_SNAPSHOT] = 1
+    for i in range(1024):
+        if (mem32[VID_SNAPSHOT] & 1) != 0:
+            return 1
+    mem32[VID_SNAPSHOT] = 0
+    return 0
+
+
+def hd_gray565(pixel):
+    r = (pixel >> 11) & 31
+    g = (pixel >> 5) & 63
+    b = pixel & 31
+    r = (r << 3) | (r >> 2)
+    g = (g << 2) | (g >> 4)
+    b = (b << 3) | (b >> 2)
+    return (r + (g << 1) + b) >> 2
+
+
+def hd_detector_input(dst_addr, center):
+    start = VID_HD_FRAME
+    step = 16
+    if center:
+        start = VID_HD_FRAME + 180 * 2560 + 640
+        step = 8
+    for dy in range(128):
+        sy = ((dy * 240) >> 7) * 3
+        if center:
+            sy = sy >> 1
+        row = start + sy * 2560
+        out = dst_addr + dy * 160
+        for dx in range(160):
+            addr = row + dx * step
+            a = hd_gray565(mem16[addr])
+            b = hd_gray565(mem16[addr + (step >> 1)])
+            mem8[out + dx] = ((a + b) >> 1) ^ 0x80
+
+
+def hd_crop_160x48(x0, y0, x1, y1, dst_addr):
+    # The detector returns clamped boxes in the 320x240 coordinate system.
+    width = (x1 - x0) * 4
+    height = (y1 - y0) * 3
+    for dy in range(48):
+        sy = y0 * 3 + (dy * height) // 48
+        row = VID_HD_FRAME + sy * 2560 + x0 * 8
+        out = dst_addr + dy * 160
+        for dx in range(160):
+            sx = (dx * width) // 160
+            mem8[out + dx] = hd_gray565(mem16[row + sx * 2]) ^ 0x80
+
+
 def resize_320x240_to_160x128_int8(src_addr, dst_addr):
     """Thu nhỏ 320x240 uint8 -> 160x128 signed int8 (p ^ 0x80) bằng nội suy nguyên nhanh."""
     for dy in range(128):
@@ -632,12 +701,13 @@ def handle_command(cmd, length):
         return
 
     if cmd == CMD_RUN_LPR:
+        mem32[DDR_STATE_HDSEQ] = 256
         # Phản chiếu ảnh HIL lên HDMI (nếu có màn hình) + chạy suy luận + cập nhật OSD
         if shr_u(mem32[VID_STATUS], 16) == 0xCA56:
             mem32[VID_CTRL] = 0x06          # hil_fb_mode=1, osd_en=1
             for i in range(76800):
                 mem8[VID_FB_BASE + i] = mem8[DDR_IMG_320x240 + i]
-        pos = run_lpr_on_ddr_img()
+        pos = run_lpr_on_ddr_img(0)
         proto_send(CMD_RUN_LPR, DDR_RESP_BUF, pos)
         return
 
@@ -670,14 +740,38 @@ def osd_push_from_resp(n_det, det_cyc, ocr_cyc):
         mem32[slot + 20] = t2
 
 
-def run_lpr_on_ddr_img():
+def run_lpr_on_ddr_img(native_hd):
     led_set(0x03)                          # LED0+LED1 sáng khi đang suy luận
-    t0 = rdcycle()
-    resize_320x240_to_160x128_int8(DDR_IMG_320x240, CNN_PING_RAM)
-    t1 = rdcycle()
-    det_cyc = cnn_fpga_run(DET_DESC_BASE, DET_N_LAYERS)
-    t2 = rdcycle()
-    n_det = decode_plate_nms(CNN_PING_RAM, DDR_WORK_BOXES)
+    center = 0
+    if native_hd:
+        hd_runs = mem32[DDR_STATE_HD_RUNS]
+        center = (hd_runs & 3) != 3
+        mem32[DDR_STATE_HD_RUNS] = hd_runs + 1
+    pre_cyc = 0
+    det_cyc = 0
+    decode_cyc = 0
+    n_det = 0
+    for pass_index in range(2):
+        t0 = rdcycle()
+        if native_hd:
+            hd_detector_input(CNN_PING_RAM, center)
+        else:
+            resize_320x240_to_160x128_int8(DDR_IMG_320x240, CNN_PING_RAM)
+        pre_cyc += rdcycle() - t0
+        det_cyc += cnn_fpga_run(DET_DESC_BASE, DET_N_LAYERS)
+        t2 = rdcycle()
+        n_det = decode_plate_nms(CNN_PING_RAM, DDR_WORK_BOXES)
+        if center:
+            for i in range(n_det):
+                bb = DDR_WORK_BOXES + i * 24
+                mem32[bb] = 80 + (mem32[bb] >> 1)
+                mem32[bb + 4] = 60 + (mem32[bb + 4] >> 1)
+                mem32[bb + 8] = 80 + ((mem32[bb + 8] + 1) >> 1)
+                mem32[bb + 12] = 60 + ((mem32[bb + 12] + 1) >> 1)
+        decode_cyc += rdcycle() - t2
+        if n_det != 0 or native_hd == 0:
+            break
+        center = 1 - center
     t3 = rdcycle()
 
     # Đóng gói phản hồi:
@@ -693,7 +787,10 @@ def run_lpr_on_ddr_img():
         x1 = mem32[bb + 8]
         y1 = mem32[bb + 12]
         sc = mem32[bb + 16]
-        crop_resize_160x48_int8(DDR_IMG_320x240, x0, y0, x1, y1, CNN_PING_RAM)
+        if native_hd:
+            hd_crop_160x48(x0, y0, x1, y1, CNN_PING_RAM)
+        else:
+            crop_resize_160x48_int8(DDR_IMG_320x240, x0, y0, x1, y1, CNN_PING_RAM)
         ocr_cyc_sum += cnn_fpga_run(OCR_DESC_BASE, OCR_N_LAYERS)
         tlen = ctc_greedy_decode(CNN_PONG_RAM, DDR_RESP_BUF + pos + 12)
         mem16[DDR_RESP_BUF + pos] = x0
@@ -705,10 +802,10 @@ def run_lpr_on_ddr_img():
         pos += 28
     t4 = rdcycle()
     mem32[DDR_RESP_BUF] = n_det
-    mem32[DDR_RESP_BUF + 4] = t1 - t0
+    mem32[DDR_RESP_BUF + 4] = pre_cyc
     mem32[DDR_RESP_BUF + 8] = det_cyc
     mem32[DDR_RESP_BUF + 12] = ocr_cyc_sum
-    mem32[DDR_RESP_BUF + 16] = (t3 - t2) + (t4 - t3)
+    mem32[DDR_RESP_BUF + 16] = decode_cyc + (t4 - t3)
     osd_push_from_resp(n_det, det_cyc, ocr_cyc_sum)
     led_set(0x09)                          # LED0 + LED3 sáng = sẵn sàng
     return pos
@@ -734,26 +831,44 @@ def try_autoload_weights_from_flash():
 
 
 def process_live_camera_frame(fcnt):
-    # Chụp snapshot không xé hình từ FB Camera -> DDR3, nhả freeze ngay cho HDMI mượt 60Hz
-    mem32[VID_CTRL] = 0x05                  # cam_freeze=1, hil_fb_mode=0, osd_en=1
-    for i in range(76800):
-        mem8[DDR_IMG_320x240 + i] = mem8[VID_FB_BASE + i]
-    mem32[VID_CTRL] = 0x04                  # cam_freeze=0, osd_en=1
-    run_lpr_on_ddr_img()
+    mem32[VID_CTRL] = 0x04
+    native_hd = 0
+    if shr_u(mem32[VID_SNAPSHOT], 16) == 0x4844:
+        if (mem32[VID_STATUS] & 16) == 0:
+            return
+        native_hd = acquire_hd_frame()
+        if native_hd == 0:
+            return
+        fcnt = shr_u(mem32[VID_SNAPSHOT], 8) & 255
+        if fcnt == mem32[DDR_STATE_HDSEQ]:
+            mem32[VID_SNAPSHOT] = 0
+            return
+        mem32[DDR_STATE_HDSEQ] = fcnt
+    else:
+        mem32[VID_CTRL] = 0x05
+        for i in range(76800):
+            mem8[DDR_IMG_320x240 + i] = mem8[VID_FB_BASE + i]
+        mem32[VID_CTRL] = 0x04
+    run_lpr_on_ddr_img(native_hd)
+    if native_hd:
+        mem32[VID_SNAPSHOT] = 0
     uart_log_lpr_resp(fcnt)
 
 
 def main():
     gpio_init()
     uart_init()
-    mem32[DDR_STATE_WREADY] = try_autoload_weights_from_flash()
-    mem32[DDR_STATE_FCNT] = 0xFF
-    if shr_u(mem32[VID_STATUS], 16) == 0xCA56:
-        mem32[VID_CTRL] = 0x04              # live camera mode + osd_en=1
-    led_set(0x08)                           # LED3 sáng = boot OK
+    led_set(0x01)                           # LED0 = UART2 ready
     uart_puts("\r\n=== LPR RISC-V AE350 + FPGA GW5AST-138B (Python RV32IM) ===\r\n")
+    mem32[DDR_STATE_FCNT] = 256
+    mem32[DDR_STATE_HD_RUNS] = 0
+    mem32[DDR_STATE_HDSEQ] = 256
+    mem32[DDR_STATE_WREADY] = try_autoload_weights_from_flash()
+    if shr_u(mem32[VID_STATUS], 16) == 0xCA56:
+        mem32[VID_CTRL] = 0x04              # live camera mode + osd_en=1 + sharpen=1
+    led_set(0x08)                           # LED3 sáng = boot OK
     uart_log_status()
-    uart_puts("[LPR-AE350] Ready (115200 8N1). Press 's' for status, or connect HIL.\r\n")
+    uart_puts("[LPR-AE350] Ready (115200 8N1). s=status, 0=native, 1=soft, 2=standard.\r\n")
 
     while True:
         # 1. Ưu tiên xử lý gói UART2 nếu PC HIL gửi xuống (non-blocking poll)
@@ -761,6 +876,11 @@ def main():
             b0 = mem32[UART_RBR_THR] & 0xFF
             if b0 == 115 or b0 == 83 or b0 == 63:  # 's', 'S', '?' -> in trạng thái lên terminal
                 uart_log_status()
+                continue
+            if b0 >= 48 and b0 <= 50:
+                if shr_u(mem32[VID_SHARP], 16) == 0x5348:
+                    mem32[VID_SHARP] = b0 - 48
+                    uart_log_status()
                 continue
             if b0 != 0xAA:
                 continue

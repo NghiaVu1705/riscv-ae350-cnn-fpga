@@ -81,7 +81,7 @@ def unpack_proto(buf: bytearray) -> Tuple[int, bytes]:
 class AE350Simulator:
     """Bộ mô phỏng AE350 RV32IM + FPGA CNN Accelerator (bit-exact)."""
 
-    def __init__(self, bin_path: Path, skip_c_startup: bool = True) -> None:
+    def __init__(self, bin_path: Path, skip_c_startup: bool = True, *, native_video: bool = True) -> None:
         self.flash = bytearray(bin_path.read_bytes())
         while len(self.flash) % 4 != 0:
             self.flash.append(0)
@@ -100,6 +100,14 @@ class AE350Simulator:
         self.vid_ctrl = 0x04                        # osd_en=1
         self.vid_cam_active = 0
         self.vid_frame_cnt = 0
+        self.native_video = native_video
+        self.sharp_profile = 2
+        self.hd_requested = False
+        self.hd_latest = None
+        self.hd_pinned = None
+        self.hd_seq = 0
+        self.hd_pin_seq = 0
+        self.hd_reads = 0
         self.vid_osd_nbox = 0
         self.vid_osd_stats = 0
         self.vid_osd_regs = bytearray(256)
@@ -143,6 +151,18 @@ class AE350Simulator:
         self.vid_fb[:] = gray_320x240
         self.vid_cam_active = 1
         self.vid_frame_cnt = (self.vid_frame_cnt + 1) & 0xFF
+
+    def inject_native_frame(self, rgb565_le: bytes) -> None:
+        """Publish an immutable 1280x720 frame; an existing pin retains its frame."""
+        if len(rgb565_le) != 1280 * 720 * 2:
+            raise ValueError("Expected one native RGB565 frame")
+        self.vid_cam_active = 1
+        self.vid_frame_cnt = (self.vid_frame_cnt + 1) & 0xFF
+        self.hd_seq = (self.hd_seq + 1) & 0xFF
+        self.hd_latest = bytes(rgb565_le)
+        if self.hd_requested and self.hd_pinned is None:
+            self.hd_pinned = self.hd_latest
+            self.hd_pin_seq = self.hd_seq
 
     def get_osd_plates(self):
         """Đọc các biển số đã ghi lên thanh ghi HDMI OSD (0x400A_0010..)."""
@@ -239,18 +259,26 @@ class AE350Simulator:
         if 0xA0200000 <= addr < 0xA0200000 + len(self.dlm):
             o = addr - 0xA0200000
             return int.from_bytes(self.dlm[o:o + size], "little")
-        if 0x40080000 <= addr < 0x40092C00:
-            o = addr - 0x40080000
+        if 0x00E00000 <= addr < 0x01000000:
+            offset = addr - 0x00E00000
+            if self.hd_pinned is None or offset + size > len(self.hd_pinned):
+                return 0
+            self.hd_reads += 1
+            return int.from_bytes(self.hd_pinned[offset:offset + size], "little")
+        if 0x01080000 <= addr < 0x01092C00:
+            o = addr - 0x01080000
             b = self.vid_fb[o]
             return b if size == 1 else int.from_bytes(bytes([b] * size), "little")
-        if 0x400A0000 <= addr < 0x400A0100:
-            off = addr - 0x400A0000
+        if 0x010A0000 <= addr < 0x010A0100:
+            off = addr - 0x010A0000
             if off == 0x00: return self.vid_ctrl
-            if off == 0x04: return 0xCA560005 | (self.vid_frame_cnt << 8) | (self.vid_cam_active << 3)
+            if off == 0x04: return 0xCA560005 | (self.vid_frame_cnt << 8) | (self.vid_cam_active << 3) | (int(self.hd_latest is not None) << 4)
+            if off == 0x80: return (0x48440000 | (self.hd_pin_seq << 8) | int(self.hd_pinned is not None)) if self.native_video else 0
+            if off == 0x84: return (0x53480000 | self.sharp_profile) if self.native_video else 0
             if off == 0x08: return self.vid_osd_nbox
             if off == 0x0C: return self.vid_osd_stats
             return int.from_bytes(self.vid_osd_regs[off:off + size], "little")
-        if 0x40000000 <= addr < 0x40080000:
+        if 0x01000000 <= addr < 0x01080000:
             reg = (addr >> 16) & 0xF
             off = addr & 0xFFFF
             if reg == 0:
@@ -268,7 +296,7 @@ class AE350Simulator:
                 return int.from_bytes(self.ping_ram[off:off + size], "little")
             if reg == 3:
                 return int.from_bytes(self.pong_ram[off:off + size], "little")
-            o = addr - 0x40040000
+            o = addr - 0x01040000
             return int.from_bytes(self.weight_ram[o:o + size], "little")
         if 0xF0300000 <= addr < 0xF0300100:
             off = addr - 0xF0300000
@@ -291,19 +319,30 @@ class AE350Simulator:
             o = addr - 0xA0200000
             self.dlm[o:o + size] = data
             return
-        if 0x40080000 <= addr < 0x40092C00:
-            o = addr - 0x40080000
+        if 0x01080000 <= addr < 0x01092C00:
+            o = addr - 0x01080000
             if self.vid_ctrl & 2:
                 self.vid_fb[o] = val & 0xFF
             return
-        if 0x400A0000 <= addr < 0x400A0100:
-            off = addr - 0x400A0000
-            if off == 0x00: self.vid_ctrl = val & 0xF
+        if 0x010A0000 <= addr < 0x010A0100:
+            off = addr - 0x010A0000
+            if off == 0x00: self.vid_ctrl = val & 0x1F
+            elif off == 0x80:
+                if self.native_video:
+                    self.hd_requested = bool(val & 1)
+                    if not self.hd_requested:
+                        self.hd_pinned = None
+                    elif self.hd_pinned is None and self.hd_latest is not None:
+                        self.hd_pinned = self.hd_latest
+                        self.hd_pin_seq = self.hd_seq
+            elif off == 0x84:
+                if self.native_video:
+                    self.sharp_profile = min(val & 3, 2)
             elif off == 0x08: self.vid_osd_nbox = val & 0x7
             elif off == 0x0C: self.vid_osd_stats = val & 0xFFFFFFFF
             else: self.vid_osd_regs[off:off + size] = data
             return
-        if 0x40000000 <= addr < 0x40080000:
+        if 0x01000000 <= addr < 0x01080000:
             reg = (addr >> 16) & 0xF
             off = addr & 0xFFFF
             if reg == 0:
@@ -327,7 +366,7 @@ class AE350Simulator:
             if reg == 3:
                 self.pong_ram[off:off + size] = data
                 return
-            o = addr - 0x40040000
+            o = addr - 0x01040000
             self.weight_ram[o:o + size] = data
             return
         if 0xF0300000 <= addr < 0xF0300100:
@@ -353,6 +392,7 @@ class AE350Simulator:
         regs = self.regs
         flash = self.flash
         idle_polls = 0
+        last_idle_poll = None
         steps = 0
         while steps < max_steps:
             pc = self.pc
@@ -403,12 +443,18 @@ class AE350Simulator:
                     next_pc = u32(pc + sext(imm, 13))
             elif op == 0x03:  # LOAD
                 addr = u32(regs[rs1] + sext(inst >> 20, 12))
-                if addr == 0xF0300034 and not self.uart_rx:
-                    idle_polls += 1
-                    if idle_polls > 8:
-                        break
-                else:
-                    idle_polls = 0
+                if addr == 0xF0300034:
+                    if not self.uart_rx:
+                        # Main also reads camera/status RAM between polls. A
+                        # UART TX write or a different poll site is progress.
+                        poll = (pc, len(self.uart_tx))
+                        idle_polls = idle_polls + 1 if poll == last_idle_poll else 1
+                        last_idle_poll = poll
+                        if idle_polls > 8:
+                            break
+                    else:
+                        last_idle_poll = None
+                        idle_polls = 0
                 if f3 == 0: regs[rd] = u32(sext(self._mem_read(addr, 1), 8))
                 elif f3 == 1: regs[rd] = u32(sext(self._mem_read(addr, 2), 16))
                 elif f3 == 2: regs[rd] = self._mem_read(addr, 4)
@@ -461,7 +507,7 @@ class AE350Simulator:
                     elif f3 == 7: regs[rd] = a & b
             elif op == 0x73:  # SYSTEM / CSR
                 csr = (inst >> 20) & 0xFFF
-                if csr == 0xC00:  # cycle / mcycle
+                if csr in (0xB00, 0xC00):  # mcycle or its read-only cycle alias
                     regs[rd] = u32(self.cycles)
                 else:
                     regs[rd] = 0
@@ -528,13 +574,82 @@ def main() -> None:
     print(f"  [PASS] HDMI OSD(HIL) : mirrored image + OSD={osd_hil}")
 
     # 5. Test Standalone Mode (NO UART!): Flash @ 0x700000 auto-load -> Live OV5640 FB -> HDMI OSD
-    sim2 = AE350Simulator(bin_p)
+    sim2 = AE350Simulator(bin_p, native_video=False)
     sim2.preload_flash_lprw(lprw_p)
     sim2.inject_camera_frame(raw_img)
     sim2.run_until_uart_idle(max_steps=30_000_000)
     osd_cam = sim2.get_osd_plates()
     assert len(osd_cam) == 1 and osd_cam[0]["text"] == "59A85353", f"Standalone CAM->OSD fail: {osd_cam}"
     print(f"  [PASS] STANDALONE CAM: Flash auto-load + OV5640 FB -> FPGA CNN -> HDMI OSD={osd_cam}")
+
+    # Keep the legacy FB black throughout. Each view and OCR must come from
+    # the native frame. Verify the exact tensor given to the accelerator.
+    class TraceNativeInput(AE350Simulator):
+        def _run_cnn_hw(self) -> None:
+            base = self.cnn_desc_base
+            size = 160 * (128 if base == 0 else 48)
+            self.inputs.append(bytes(self.ping_ram[:size]))
+            super()._run_cnn_hw()
+            if base == 0:
+                self.detector_cycles += self.cnn_cycles
+
+    sim3 = TraceNativeInput(bin_p)
+    sim3.hd_seq = 255
+    sim3.vid_frame_cnt = 254
+    sim3.preload_flash_lprw(lprw_p)
+
+    def check_native_frame(gray_hd, views, expected_box):
+        high = gray_hd.astype(np.uint16)
+        rgb = ((high >> 3) << 11) | ((high >> 2) << 5) | (high >> 3)
+        sim3.inject_native_frame(rgb.astype("<u2").tobytes())
+        sim3.inputs = []
+        sim3.detector_cycles = 0
+        before = sim3.hd_reads
+        sim3.uart_tx.clear()
+        for _ in range(200):
+            sim3.run_until_uart_idle(max_steps=200_000)
+            if b"ms\r\n" in sim3.uart_tx and b"[CAM #" in sim3.uart_tx:
+                break
+        osd = sim3.get_osd_plates()
+        assert len(osd) == 1 and osd[0]["text"] == "59A85353", osd
+        assert osd[0]["box"] == expected_box, osd
+        assert sim3.hd_pinned is None and len(sim3.inputs) == len(views) + 1
+        assert sim3.hd_reads - before == len(views) * 2 * 160 * 128 + 160 * 48
+        assert sim3._mem_read(0x00030008, 4) == sim3.detector_cycles
+        r, g, b = rgb >> 11, (rgb >> 5) & 63, rgb & 31
+        luma = ((((r << 3) | (r >> 2)) + 2*((g << 2) | (g >> 4)) +
+                 ((b << 3) | (b >> 2))) >> 2)
+        for i, view in enumerate(views):
+            ys = 3 * (np.arange(128) * 240 // 128)
+            xs = 8 * np.arange(160)
+            half_step = 4
+            if view == "center":
+                xs, ys, half_step = 320 + xs // 2, 180 + ys // 2, 2
+            avg = (luma[np.ix_(ys, xs)] + luma[np.ix_(ys, xs + half_step)]) >> 1
+            assert sim3.inputs[i] == (avg ^ 128).astype(np.uint8).tobytes()
+        x0, y0, x1, y1 = expected_box
+        ys = 3*y0 + np.arange(48) * (3*(y1-y0)) // 48
+        xs = 4*x0 + np.arange(160) * (4*(x1-x0)) // 160
+        assert sim3.inputs[-1] == (luma[np.ix_(ys, xs)] ^ 128).astype(np.uint8).tobytes()
+        print(f"  [PASS] NATIVE HD: {' -> '.join(views)}, {sim3.hd_reads-before} RGB565 reads, det_cycles={sim3.detector_cycles}, box={expected_box}, OCR=59A85353")
+
+    center = np.zeros((720, 1280), dtype=np.uint8)
+    center[180:540, 320:960] = np.repeat(img[(2*np.arange(360)+1) // 3], 2, axis=1)
+    full = np.repeat(np.repeat(img, 3, axis=0), 4, axis=1)
+    edge = full[np.clip(np.arange(720) - 216, 0, 719)]
+    check_native_frame(center, ["center"], [112, 100, 182, 136])
+    before = sim3.hd_reads
+    sim3.vid_frame_cnt = (sim3.vid_frame_cnt + 1) & 255  # VSYNC from rejected capture
+    sim3.run_until_uart_idle(max_steps=50_000)
+    assert sim3.hd_reads == before and sim3.hd_pinned is None
+    check_native_frame(edge, ["center", "wide"], [64, 152, 204, 222])
+    check_native_frame(center, ["center"], [112, 100, 182, 136])
+    check_native_frame(center, ["wide"], [111, 102, 185, 141])
+    for key in b"012":
+        sim3.uart_rx.append(key)
+        sim3.run_until_uart_idle(max_steps=50_000)
+        assert sim3.sharp_profile == key - ord("0")
+    print("  [PASS] HD frame-ID wrap, rejected frame, periodic wide scan and UART profiles 0/1/2")
 
     print("[sim_rv32] ALL RV32IM EXECUTABLE BINARY TESTS PASSED!")
 

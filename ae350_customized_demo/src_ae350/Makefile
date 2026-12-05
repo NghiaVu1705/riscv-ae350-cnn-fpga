@@ -25,9 +25,10 @@ SIZE    := $(CROSS)size
 MARCH   ?= rv32imac_zicsr
 MABI    ?= ilp32
 
+# Physical DDR starts at address zero; allow loads/stores through that address.
 CFLAGS  := -march=$(MARCH) -mabi=$(MABI) -mcmodel=medany \
            -Os -g3 -ffunction-sections -fdata-sections \
-           -fno-builtin -fno-common -Wall -Wextra \
+           -fno-builtin -fno-common -fno-delete-null-pointer-checks -Wall -Wextra \
            -nostdlib -ffreestanding
 ASFLAGS := $(CFLAGS)
 LDFLAGS := -T link.ld -nostdlib -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map
@@ -53,7 +54,7 @@ both:
 $(BUILD):
 	mkdir -p $(BUILD)
 
-$(BUILD)/%.o: %.c ae350.h lpr_core.h lpr_luts.h | $(BUILD)
+$(BUILD)/%.o: %.c ae350.h lpr_core.h lpr_luts.h Makefile | $(BUILD)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/%.o: %.S | $(BUILD)

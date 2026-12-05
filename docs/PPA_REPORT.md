@@ -6,41 +6,47 @@
 
 ---
 
-## 1. Tối ưu hoá Area & Timing qua 4 vòng thiết kế (Dữ liệu Post-PnR thực đo)
+## Bản nhận diện từ khung HD, checksum `0xA4C6`
 
-| Chỉ số | Vòng 0: SoC gốc | Vòng 2: CNN + LineBuf BSRAM | Vòng 3: CNN Fanout Opt | **Vòng 4 (Chốt cuối): + OV5640 PMOD + Dual-HDMI OSD** | Nhận xét tối ưu |
+Gowin báo 0 điểm vi phạm setup và 0 điểm vi phạm hold trên 72.812 điểm được phân tích tại corner đã cấu hình. Fmax của DDR3 user đạt 129,326 MHz với mục tiêu 100 MHz. Fmax HDMI đạt 89,703 MHz với mục tiêu 74,167 MHz. Bản này dùng 17.672 logic, 335 BSRAM và 76 DSP. Các bảng theo vòng dưới đây lưu kết quả của các bản trước.
+
+## 1. Tối ưu hoá Area & Timing qua 5 vòng thiết kế (Dữ liệu Post-PnR thực đo)
+
+| Chỉ số | Vòng 0: SoC gốc | Vòng 3: CNN Fanout Opt | Vòng 4: + OV5640 320×240 + OSD | **Vòng 5: + Native 720p60 HD DDR3 VFB + 3×3 Sharpen + Clock C1** | Nhận xét tối ưu |
 |---|---:|---:|---:|---:|---|
-| **Logic (LUT+ALU)** | `6.492` (`5%`) | `11.842` (`9%`) | `11.827` (`9%`) | **`15.876` (`12%`)** | Thêm trọn Camera SCCB + 4×3 + Dual-HDMI 720p60 + 4-box OSD chỉ tốn `+3%` LUT |
-| **Registers (FF)** | `10.223` (`8%`) | `14.175` (`11%`) | `14.252` (`11%`) | **`16.250` (`12%`)** | Thêm pipeline OSD & `gray8_q` (`+2.000 FF`, tăng `hdmi_video_clk` `+49%`) |
-| **DSP (298 tổng)** | `0` (`0%`) | `76` (`26%`) | `76` (`26%`) | **`76` (`26%`)** | **0 DSP phát sinh** cho khối Video/HDMI (RGB332→Gray8 thuần dịch/cộng) |
-| **BSRAM (340 tổng)** | `52` (`16%`) | `281` (`83%`) | `281` (`83%`) | **`323` (`95%`)** | Thêm `40 DPB` (FB `320×240`) + `1 SDPB` (CDC FIFO) + `1` misc, vẫn dư 17 BSRAM |
-| **Setup Violated Endpoints** | `0` | `0 / 56.683` | `0 / 56.914` | **`0 / 64.867`** | **0 vi phạm setup toàn chip trên tất cả 14 miền xung!** |
-| **`ae350_ddr_clk` Fmax** *(CNN+FB, 50 MHz)* | `136,1 MHz` | `51,332 MHz` | `57,031 MHz` | **`56,086 MHz`** | `0` setup, `0` hold (đăng ký `gray8_q` cắt đường DPB→AE350, dư `+2,17 ns`) |
-| **`ae350_ahb_clk` Fmax** *(100 MHz)* | `100,72 MHz` | `100,451 MHz` | `100,271 MHz` | **`100,092 MHz`** | Đạt chuẩn `100 MHz` (`0` vi phạm) |
-| **`hdmi_video_clk` Fmax** *(74,17 MHz)* | — | — | — | **`86,341 MHz`** | Pipeline OSD cắt 29→12 tầng logic (`0` setup, `0` hold, dư `+1,90 ns`) |
-| **`cmos_pclk` Fmax** *(85,03 MHz)* | — | — | — | **`165,184 MHz`** | Dư gần **2×** tốc độ OV5640 720p30 PMOD (`0` setup, `0` hold) |
-| **Tổng công suất toàn chip** | — | — | `640,95 mW` | **`750,23 mW`** | `97,4 mW` tĩnh + `652,8 mW` động (`Tj = 34,2°C`, không cần tản nhiệt) |
+| **Logic (LUT+ALU)** | `6.492` (`5%`) | `11.827` (`9%`) | `15.876` (`12%`) | **`17.290` (`13%`)** | Thêm trọn 3-lane DDR3 VFB + 3×3 Laplacian Sharpen chỉ tốn `+1%` LUT |
+| **Registers (FF)** | `10.223` (`8%`) | `14.252` (`11%`) | `16.250` (`12%`) | **`18.626` (`14%`)** | Buffer giải nén 4×256-bit gọn (`1.024 FF`) + pipeline 1 chu kỳ `rd_vld_q` |
+| **DSP (298 tổng)** | `0` (`0%`) | `76` (`26%`) | `76` (`26%`) | **`76` (`26%`)** | **0 DSP phát sinh** cho cả DDR3 VFB và bộ lọc nét 3×3 (`C + (4C-(U+D+L+R))>>>2`) |
+| **BSRAM (340 tổng)** | `52` (`16%`) | `281` (`83%`) | `323` (`95%`) | **`335` (`99%`)** | Thêm `4 SDPB` (2 FIFO 512×64 VFB) + `4 SDPB` (2 line-buf 1280×16 Sharpen) + `4` misc, dư `5` BSRAM |
+| **Setup Violated Endpoints** | `0` | `0 / 56.914` | `0 / 64.867` | **`0 / 72.536`** | **0 vi phạm setup toàn chip trên tất cả 16 miền xung!** |
+| **`ae350_ddr_clk` Fmax** *(CNN+FB, 50 MHz)* | `136,1 MHz` | `57,031 MHz` | `56,086 MHz` | **`60,880 MHz`** | Dư `+21,8%` (`0` vi phạm setup) |
+| **`ddr3_sysclk` Fmax** *(3-lane DDR3, 100 MHz)* | — | — | — | **`101,997 MHz`** | Pipeline `rd_vld_q` + xóa combinational loop FIFO → đạt chuẩn `100 MHz` |
+| **`ae350_ahb_clk` Fmax** *(SPI XIP C1, 50 MHz)* | `100,72 MHz` | `100,271 MHz` | `100,092 MHz` | **`85,191 MHz`** | Hạ chuẩn C1 (`50 MHz`) giúp `u_gwspiflash` dư **`+70,4%` margin**, triệt tiêu treo XIP |
+| **`hdmi_video_clk` Fmax** *(720p60 HD+Sharpen, 74,17 MHz)* | — | — | `86,341 MHz` | **`93,007 MHz`** | 3×3 Sharpen + OSD pipeline đạt dư **`+25,4%`** |
+| **`cmos_pclk` Fmax** *(OV5640 PMOD, 85,03 MHz)* | — | — | `165,184 MHz` | **`220,032 MHz`** | Dư **2,59×** tốc độ OV5640 720p30 PMOD |
+| **Tổng công suất toàn chip** | — | `640,95 mW` | `750,23 mW` | **`801,56 mW`** | `97,4 mW` tĩnh + `704,2 mW` động (`Tj = 34,8°C`, không cần tản nhiệt) |
 
 ---
 
 ## 2. Phân tích Công suất Post-PnR (`ae350_customized_demo.power.html`)
 
-Đo ở điều kiện điển hình (`25°C`, không tản nhiệt, toggle rate mặc định `12,5%`):
+Đo ở điều kiện điển hình (`25°C`, không tản nhiệt, toggle rate mặc định `12,5%`, CheckSum `0x5B08`):
 
 | Hạng mục | Công suất (mW) | Tỷ trọng | Ghi chú |
 |---|---:|---:|---|
-| **Tổng công suất toàn chip (AE350 + DDR3 + CNN + Camera + Dual-HDMI)** | **`750,23 mW`** | `100%` | **0,75 W** (`Tj = 34,2°C`, không cần tản nhiệt chủ động) |
-| — Công suất tĩnh (Quiescent) | `97,40 mW` | `13,0%` | Rò tĩnh 22 nm GW5AST-138B |
-| — Công suất động (Dynamic) | `652,84 mW` | `87,0%` | Gồm DDR3 PHY + Dual-HDMI TMDS (`OSER10×8`) + CNN + Camera + AE350 |
-| — Khối Logic (LUT/FF) | `10,54 mW` | `1,4%` | Cực thấp nhờ enable-gating & pipeline ngắn |
-| — Khối BSRAM (`323/340`) | `446,73 mW` | `59,5%` | Chứa trọn 2 mạng + Ping/Pong + FB Camera `40 DPB` |
-| — Khối IO + PLL (`3 PLL`) | `111,06 mW` | `14,8%` | Gồm 2 cổng HDMI TMDS + OV5640 PMOD + DDR3 SSTL15 |
+| **Tổng công suất toàn chip (AE350 + DDR3 VFB + CNN + Camera + 3×3 Sharpen + Dual-HDMI)** | **`801,56 mW`** | `100%` | **0,80 W** (`Tj = 34,8°C`, không cần tản nhiệt chủ động) |
+| — Công suất tĩnh (Quiescent) | `97,40 mW` | `12,2%` | Rò tĩnh 22 nm GW5AST-138B |
+| — Công suất động (Dynamic) | `704,16 mW` | `87,8%` | Gồm DDR3 PHY + 3-lane VFB + Dual-HDMI TMDS (`OSER10×8`) + CNN + Sharpen + AE350 |
+| — Khối Logic (LUT/FF) | `10,77 mW` | `1,3%` | Cực thấp nhờ enable-gating & pipeline ngắn |
+| — Khối BSRAM (`335/340`) | `500,61 mW` | `62,5%` | Chứa trọn 2 mạng + Ping/Pong + FB AI `40 DPB` + VFB FIFO `4 SDPB` + Sharpen `4 SDPB` |
+| — Khối DSP (`76/298`) | `68,96 mW` | `8,6%` | 16×9 PE INT8 + Requant48 |
+| — Khối PLL (`3 PLL`) + DDRDLL + DQS | `234,22 mW` | `29,2%` | Gồm DDR3 400 MHz PHY + 2 cổng HDMI TMDS + OV5640 PMOD |
 
 ---
 
 ## 3. Hiệu năng Suy luận (Đo chính xác từng chu kỳ từ mô phỏng RTL)
 
-Tất cả các con số chu kỳ dưới đây đo trực tiếp từ thanh ghi phần cứng `REG_CYCLE_CNT` (`0x4000_0010`) và `REG_MAC_CNT` (`0x4000_0014`) trong `tb_lpr_cnn_accel.v`:
+Tất cả các con số chu kỳ dưới đây đo trực tiếp từ thanh ghi phần cứng `REG_CYCLE_CNT` (`0x0100_0010`) và `REG_MAC_CNT` (`0x0100_0014`) trong `tb_lpr_cnn_accel.v`:
 
 | Giai đoạn | Tổng số phép MAC | Số chu kỳ RTL | Thời gian @ `50 MHz` *(board hiện tại)* | Thời gian @ `57 MHz` *(Fmax đo)* | Thời gian @ `100 MHz` *(tùy chọn PLL)* | Kiểm chứng Bit-Exact vs Golden |
 |---|---:|---:|---:|---:|---:|---|
@@ -69,8 +75,8 @@ Tất cả các con số chu kỳ dưới đây đo trực tiếp từ thanh ghi
 
 | Thành phần | Tệp sản phẩm | Kích thước | Giới hạn phần cứng | Trạng thái |
 |---|---|---:|---:|---|
-| **Bitstream FPGA** | `ae350_customized_demo/impl/pnr/ae350_customized_demo.fs` (`0xE516`) | `41 MB` (ASCII `.fs`, ~4,5 MB flash) | `6 MB` Flash (`0x000000..0x5FFFFF`) | Đạt |
-| **Firmware Python → `.bin`** | `Compilation_Tools/out/lpr_ae350_app.bin` | `28.980 B` (`28,3 KB`) | `1 MB` Flash XIP (`0x600000`) | Đạt (HIL + Standalone Cam→OSD + UART2 Log) |
+| **Bitstream FPGA** | `ae350_customized_demo/impl/pnr/ae350_customized_demo.fs` (`0x5B08`) | `41 MB` (ASCII `.fs`, ~4,5 MB flash) | `6 MB` Flash (`0x000000..0x5FFFFF`) | Đạt |
+| **Firmware Python → `.bin`** | `Compilation_Tools/out/lpr_ae350_app.bin` | `29.129 B` (`28,4 KB`) | `1 MB` Flash XIP (`0x600000`) | Đạt (HIL + Standalone Cam→720p60 HD OSD + UART2 Log) |
 | **Firmware C bare-metal** | `ae350_customized_demo/src_ae350/build/lpr_firmware.bin` | `6.340 B` (`6,2 KB`) | `1 MB` Flash XIP (`0x600000`) | Đạt (bit-exact 100% + UART2 Log) |
 | **Ảnh trọng số hợp nhất** | `Data/Models/lpr_weights.bin` (`LPRW v1.0`) | `222.880 B` (`217,7 KB`) | Flash `@ 0x700000` → `256 KB` BSRAM (`84,83%`) | Đạt |
 | **Peak Feature Map** | `PlateNet-T+` (`80×64×8`) / `PlateOCR_CTC` (`80×24×16`) | `40.960 B` / `30.720 B` | `64 KB` Ping/Pong BSRAM | Đạt |

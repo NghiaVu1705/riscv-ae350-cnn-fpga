@@ -151,7 +151,21 @@ static uint32_t ddr3_selftest(uint32_t n_words)
 }
 
 static uint32_t g_weights_ready  = 0u;
-static uint32_t g_last_frame_cnt = 0xFFu;
+static uint32_t g_last_frame_cnt = 256u;
+static uint32_t g_last_hd_seq = 256u;
+static uint32_t g_hd_inferences;
+
+static int acquire_hd_frame(void)
+{
+    reg_write(VID_REG_SNAPSHOT, 0u);
+    for (int n = 0; n < 1024 && (reg_read(VID_REG_SNAPSHOT) & 1u); ++n) {}
+    if (reg_read(VID_REG_SNAPSHOT) & 1u) return 0;
+    reg_write(VID_REG_SNAPSHOT, 1u);
+    for (int n = 0; n < 1024; ++n)
+        if (reg_read(VID_REG_SNAPSHOT) & 1u) return 1;
+    reg_write(VID_REG_SNAPSHOT, 0u);
+    return 0;
+}
 
 static void osd_push_dets(const lpr_det_t *dets, int n_det, uint32_t det_cyc, uint32_t ocr_cyc)
 {
@@ -203,6 +217,11 @@ static void uart_log_status(void)
     uart_puts(" i2c_err="); uart_put_u32((vst >> 1) & 1u);
     uart_puts(" tmds="); uart_put_u32((vst >> 2) & 1u);
     uart_puts(" cam="); uart_put_u32((vst >> 3) & 1u);
+    uart_puts(" hd="); uart_put_u32((vst >> 4) & 1u);
+    uint32_t sharp = reg_read(VID_REG_SHARP);
+    if ((sharp >> 16) == 0x5348u) {
+        uart_puts(" sharp="); uart_put_u32(sharp & 3u);
+    }
     uart_puts(" fcnt="); uart_put_u32((vst >> 8) & 0xFFu);
     uart_puts(" weights="); uart_put_u32(g_weights_ready);
     uart_puts("\r\n");
@@ -226,7 +245,7 @@ static void uart_log_cam_dets(uint32_t fcnt, const lpr_det_t *dets, int n_det, u
     uart_puts("ms\r\n");
 }
 
-static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint32_t cam_fcnt)
+static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint32_t cam_fcnt, int native_hd)
 {
     const uint8_t *img = (const uint8_t *)DDR_IMG_320x240_ADDR;
     uint8_t *resp      = (uint8_t *)DDR_RESP_BUF_ADDR;
@@ -237,28 +256,37 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
 
     led_set(LED0_BIT | LED1_BIT);
 
-    uint32_t t0 = ae350_rdcycle();
-    lpr_resize_320x240_to_160x128_int8(img, ping);
-    uint32_t t1 = ae350_rdcycle();
-
-    uint32_t det_cyc = 0;
-    if (use_cpu) {
-        uint32_t c0 = ae350_rdcycle();
-        lpr_cnn_run_model_cpu(descs, weights, DET_DESC_BASE, DET_N_LAYERS, ping, pong);
-        det_cyc = ae350_rdcycle() - c0;
-    } else {
-        det_cyc = cnn_fpga_run(DET_DESC_BASE, DET_N_LAYERS);
-    }
-
-    uint32_t t2 = ae350_rdcycle();
+    const volatile uint16_t *frame = (const volatile uint16_t *)VID_HD_FRAME_BASE;
+    int center = native_hd && ((g_hd_inferences++ & 3u) != 3u);
+    uint32_t pre_cyc = 0, det_cyc = 0, decode_cyc = 0;
     lpr_det_t dets[LPR_MAX_DETS];
-    int n_det = lpr_decode_plate_nms(ping, dets, LPR_MAX_DETS);
+    int n_det = 0;
+    for (int pass = 0; pass < (native_hd ? 2 : 1); ++pass) {
+        uint32_t t0 = ae350_rdcycle();
+        if (native_hd) lpr_hd_detector_input(frame, ping, center);
+        else lpr_resize_320x240_to_160x128_int8(img, ping);
+        uint32_t t1 = ae350_rdcycle();
+        pre_cyc += t1 - t0;
+        if (use_cpu) {
+            lpr_cnn_run_model_cpu(descs, weights, DET_DESC_BASE, DET_N_LAYERS, ping, pong);
+            det_cyc += ae350_rdcycle() - t1;
+        } else {
+            det_cyc += cnn_fpga_run(DET_DESC_BASE, DET_N_LAYERS);
+        }
+        uint32_t t2 = ae350_rdcycle();
+        n_det = lpr_decode_plate_nms(ping, dets, LPR_MAX_DETS);
+        if (center) lpr_hd_map_center_dets(dets, n_det);
+        decode_cyc += ae350_rdcycle() - t2;
+        if (n_det != 0) break;
+        center = !center;
+    }
     uint32_t t3 = ae350_rdcycle();
 
     uint32_t ocr_cyc_sum = 0;
     uint32_t pos = 20u;
     for (int i = 0; i < n_det; i++) {
-        lpr_crop_resize_160x48_int8(img, dets[i].x0, dets[i].y0, dets[i].x1, dets[i].y1, ping);
+        if (native_hd) lpr_hd_crop_160x48(frame, dets[i].x0, dets[i].y0, dets[i].x1, dets[i].y1, ping);
+        else lpr_crop_resize_160x48_int8(img, dets[i].x0, dets[i].y0, dets[i].x1, dets[i].y1, ping);
         if (use_cpu) {
             uint32_t c0 = ae350_rdcycle();
             lpr_cnn_run_model_cpu(descs, weights, OCR_DESC_BASE, OCR_N_LAYERS, ping, pong);
@@ -278,14 +306,15 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
         for (int k = 0; k < 16; k++) resp[pos + 12u + (uint32_t)k] = (uint8_t)dets[i].text[k];
         pos += 28u;
     }
+    if (native_hd) reg_write(VID_REG_SNAPSHOT, 0u);
     uint32_t t4 = ae350_rdcycle();
 
     uint32_t *hdr = (uint32_t *)resp;
     hdr[0] = (uint32_t)n_det;
-    hdr[1] = t1 - t0;
+    hdr[1] = pre_cyc;
     hdr[2] = det_cyc;
     hdr[3] = ocr_cyc_sum;
-    hdr[4] = (t3 - t2) + (t4 - t3);
+    hdr[4] = decode_cyc + (t4 - t3);
 
     osd_push_dets(dets, n_det, det_cyc, ocr_cyc_sum);
     led_set(LED0_BIT | LED3_BIT);
@@ -361,16 +390,18 @@ static void handle_command(uint8_t cmd, uint32_t len)
         }
 
         case CMD_RUN_LPR:
+            g_last_hd_seq = 256u;
             if ((reg_read(VID_REG_STATUS) >> 16) == 0xCA56u) {
                 reg_write(VID_REG_CTRL, 0x06u); /* hil_fb_mode=1, osd_en=1 */
                 volatile uint8_t *vfb = (volatile uint8_t *)VID_FB_BASE;
                 for (uint32_t i = 0; i < 76800u; i++) vfb[i] = rx[i];
             }
-            run_lpr_pipeline(0, CMD_RUN_LPR, 1, 0u);
+            run_lpr_pipeline(0, CMD_RUN_LPR, 1, 0u, 0);
             break;
 
         case CMD_RUN_LPR_CPU:
-            run_lpr_pipeline(1, CMD_RUN_LPR_CPU, 1, 0u);
+            g_last_hd_seq = 256u;
+            run_lpr_pipeline(1, CMD_RUN_LPR_CPU, 1, 0u, 0);
             break;
 
         default:
@@ -391,13 +422,20 @@ int main(void)
     led_set(LED3_BIT);
     uart_puts("\r\n=== LPR RISC-V AE350 + FPGA GW5AST-138B (C Bare-Metal) ===\r\n");
     uart_log_status();
-    uart_puts("[LPR-AE350] Ready (115200 8N1). Press 's' for status, or connect HIL.\r\n");
+    uart_puts("[LPR-AE350] Ready (115200 8N1). s=status, 0=native, 1=soft, 2=standard.\r\n");
 
     for (;;) {
         if ((reg_read(UART_LSR) & UART_LSR_DR) != 0u) {
             uint8_t b0 = (uint8_t)(reg_read(UART_RBR_THR) & 0xFFu);
             if (b0 == 's' || b0 == 'S' || b0 == '?') {
                 uart_log_status();
+                continue;
+            }
+            if (b0 >= '0' && b0 <= '2') {
+                if ((reg_read(VID_REG_SHARP) >> 16) == 0x5348u) {
+                    reg_write(VID_REG_SHARP, (uint32_t)(b0 - '0'));
+                    uart_log_status();
+                }
                 continue;
             }
             if (b0 != 0xAAu) continue;
@@ -434,12 +472,24 @@ int main(void)
                 uint32_t fc = (vst >> 8) & 0xFFu;
                 if (fc != g_last_frame_cnt) {
                     g_last_frame_cnt = fc;
-                    reg_write(VID_REG_CTRL, 0x05u); /* freeze camera snapshot */
-                    volatile uint8_t *vfb = (volatile uint8_t *)VID_FB_BASE;
-                    uint8_t *dst = (uint8_t *)DDR_IMG_320x240_ADDR;
-                    for (uint32_t i = 0; i < 76800u; i++) dst[i] = vfb[i];
-                    reg_write(VID_REG_CTRL, 0x04u); /* unfreeze live HDMI */
-                    run_lpr_pipeline(0, CMD_RUN_LPR, 0, fc);
+                    reg_write(VID_REG_CTRL, 0x04u);
+                    int hd = (reg_read(VID_REG_SNAPSHOT) >> 16) == 0x4844u;
+                    if (hd) {
+                        if (!(vst & 16u) || !acquire_hd_frame()) continue;
+                        fc = (reg_read(VID_REG_SNAPSHOT) >> 8) & 255u;
+                        if (fc == g_last_hd_seq) {
+                            reg_write(VID_REG_SNAPSHOT, 0u);
+                            continue;
+                        }
+                        g_last_hd_seq = fc;
+                    } else {
+                        reg_write(VID_REG_CTRL, 0x05u);
+                        volatile uint8_t *vfb = (volatile uint8_t *)VID_FB_BASE;
+                        uint8_t *dst = (uint8_t *)DDR_IMG_320x240_ADDR;
+                        for (uint32_t i = 0; i < 76800u; i++) dst[i] = vfb[i];
+                        reg_write(VID_REG_CTRL, 0x04u);
+                    }
+                    run_lpr_pipeline(0, CMD_RUN_LPR, 0, fc, hd);
                 }
             }
         }

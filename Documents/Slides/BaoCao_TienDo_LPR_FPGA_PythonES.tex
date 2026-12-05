@@ -1,0 +1,1177 @@
+% !TEX program = xelatex
+% Biên dịch bằng: tectonic BaoCao_TienDo_LPR_FPGA_PythonES.tex
+\documentclass[aspectratio=169,9pt,t]{beamer}
+
+% -------------------------------------------------------------------------
+% ACADEMIC TYPOGRAPHY (Classic IEEE / University Serif + Computer Modern Math)
+% -------------------------------------------------------------------------
+\usepackage{fontspec}
+\setmainfont{Times New Roman}
+\setsansfont{Times New Roman}
+\setmonofont{Courier New}[Scale=0.86]
+\usefonttheme{serif}
+
+% -------------------------------------------------------------------------
+% PACKAGES
+% -------------------------------------------------------------------------
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs,array,multirow}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{
+  arrows.meta,
+  positioning,
+  shapes.multipart,
+  calc
+}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage{algpseudocode}
+\usepackage{tcolorbox}
+
+% Compact IEEE pseudocode keywords
+\algrenewcommand\algorithmicrequire{\textbf{Input:}}
+\algrenewcommand\algorithmicensure{\textbf{Output:}}
+\algrenewcommand\algorithmicfor{\textbf{for}}
+\algrenewcommand\algorithmicdo{\textbf{do}}
+\algrenewcommand\algorithmicif{\textbf{if}}
+\algrenewcommand\algorithmicthen{\textbf{then}}
+\algrenewcommand\algorithmicelse{\textbf{else}}
+\algrenewcommand\algorithmicwhile{\textbf{while}}
+\algrenewcommand\algorithmicreturn{\textbf{return}}
+\algrenewcommand\algorithmicend{\textbf{end}}
+
+% -------------------------------------------------------------------------
+% STRICT ACADEMIC PALETTE (Oxford Navy + Muted Burgundy + Ink/Paper)
+% -------------------------------------------------------------------------
+\definecolor{acadnavy}{HTML}{16325C}     % Primary university / IEEE navy
+\definecolor{acadnavybg}{HTML}{EEF2F7}   % Subtle light slate tint
+\definecolor{acadburg}{HTML}{8B1E3F}     % Secondary muted academic crimson
+\definecolor{acadburgbg}{HTML}{F9F1F3}   % Very faint crimson tint
+\definecolor{acadink}{HTML}{1A1A1A}      % Crisp print ink
+\definecolor{acadgray}{HTML}{555E6B}     % Neutral caption/meta gray
+\definecolor{acadrule}{HTML}{B8C2CC}     % Subtle hairline border
+\definecolor{acadpaper}{HTML}{F7F8FA}    % Faint theorem/code background
+
+% -------------------------------------------------------------------------
+% CLASSIC UNIVERSITY / IEEE BEAMER THEME
+% -------------------------------------------------------------------------
+\usetheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamersize{text margin left=0.80cm, text margin right=0.80cm}
+
+\setbeamercolor{background canvas}{bg=white}
+\setbeamercolor{normal text}{fg=acadink}
+\setbeamercolor{itemize item}{fg=acadnavy}
+\setbeamertemplate{itemize item}{\raisebox{0.15ex}{\tiny$\blacksquare$}}
+
+\AtBeginDocument{%
+  \setlength{\abovedisplayskip}{4pt}%
+  \setlength{\belowdisplayskip}{4pt}%
+  \setlength{\abovedisplayshortskip}{3pt}%
+  \setlength{\belowdisplayshortskip}{3pt}%
+}
+
+\newcommand{\acadsec}{}
+\newcommand{\setsec}[1]{\renewcommand{\acadsec}{#1}}
+
+\setbeamercolor{acadburgbar}{bg=acadburg}
+
+% Classic solid Oxford-Navy frametitle band + full-width thin Burgundy rule
+\setbeamertemplate{frametitle}{%
+  \nointerlineskip%
+  \begin{beamercolorbox}[wd=\paperwidth,ht=0.92cm,dp=0.22cm,leftskip=0.80cm,rightskip=0.80cm]{frametitle}%
+    \usebeamerfont{frametitle}%
+    {\fontsize{13.5}{15}\selectfont\bfseries\color{white}\insertframetitle}%
+    \hfill%
+    {\fontsize{7.8}{9}\selectfont\color{acadnavybg}\textsc{\acadsec}}%
+  \end{beamercolorbox}%
+  \nointerlineskip%
+  \begin{beamercolorbox}[wd=\paperwidth,ht=1.4pt,dp=0pt]{acadburgbar}\end{beamercolorbox}%
+  \vspace*{0.16cm}%
+}
+\setbeamercolor{frametitle}{bg=acadnavy, fg=white}
+
+% Classic 3-column academic footline
+\setbeamertemplate{footline}{%
+  \begin{beamercolorbox}[wd=\paperwidth,leftskip=0.80cm,rightskip=0.80cm,sep=0pt]{footline}%
+    {\color{acadrule}\rule{\dimexpr\paperwidth-1.60cm\relax}{0.45pt}}\par%
+    \vspace*{0.07cm}%
+    {\fontsize{7.0}{8.2}\selectfont\color{acadgray}%
+      Lập trình Python cho hệ thống nhúng%
+      \hfill\textit{Nhận diện \& Đọc biển số AI trên FPGA}%
+      \hfill\textbf{\color{acadnavy}\insertframenumber}\,/\,\inserttotalframenumber%
+    }\par%
+    \vspace*{0.15cm}%
+  \end{beamercolorbox}%
+}
+
+% Classic IEEE Algorithm Box (sharp rules, zero rounded corners)
+\newenvironment{algobox}[1]{%
+  \par\noindent\begin{minipage}{\linewidth}%
+  \noindent{\color{acadink}\rule{\linewidth}{0.95pt}}\par%
+  \vspace{2pt}%
+  \noindent{\fontsize{8.2}{9.6}\selectfont\bfseries\color{acadink}#1}\par%
+  \vspace{2pt}%
+  \noindent{\color{acadink}\rule{\linewidth}{0.45pt}}\par%
+  \vspace{3pt}%
+  \fontsize{7.2}{9.0}\selectfont%
+}{%
+  \par\vspace{3pt}%
+  \noindent{\color{acadink}\rule{\linewidth}{0.95pt}}%
+  \end{minipage}\par%
+}
+
+% Subtle Sharp-Corner Academic Frame (theorem / formula block)
+\newcommand{\acadbox}[3][acadpaper]{%
+  \begin{tcolorbox}[
+    colback=#1, colframe=acadnavy, boxrule=0.55pt, arc=0pt, outer arc=0pt,
+    width=#2, left=8pt, right=8pt, top=6pt, bottom=6pt,
+    boxsep=0pt, before skip=0pt, after skip=0pt
+  ]%
+    #3%
+  \end{tcolorbox}%
+}
+
+% Academic Figure/Table Caption helper
+\newcommand{\acaption}[2]{%
+  {\fontsize{7.4}{8.8}\selectfont\color{acadgray}\textbf{\color{acadnavy}#1:} #2}%
+}
+
+% -------------------------------------------------------------------------
+% CLASSIC IEEE / VLSI TEXTBOOK TIKZ SCHEMATIC STYLES (SHARP RECTANGLES!)
+% -------------------------------------------------------------------------
+\tikzset{
+  % Standard IEEE hardware block: pale slate title band + white spec body
+  ieeeblk/.style={
+    rectangle split,
+    rectangle split parts=2,
+    rectangle split part fill={acadnavybg, white},
+    rectangle split part align={center, center},
+    draw=acadnavy,
+    line width=0.85pt,
+    rounded corners=0pt,
+    inner xsep=6pt,
+    inner ysep=4.5pt,
+    align=center,
+    font=\fontsize{7.8}{10.0}\selectfont
+  },
+  % Highlighted core block (slightly stronger navy border + faint burgundy header)
+  ieeeblkhi/.style={
+    rectangle split,
+    rectangle split parts=2,
+    rectangle split part fill={acadburgbg, white},
+    rectangle split part align={center, center},
+    draw=acadburg,
+    line width=0.95pt,
+    rounded corners=0pt,
+    inner xsep=6pt,
+    inner ysep=4.5pt,
+    align=center,
+    font=\fontsize{7.8}{10.0}\selectfont
+  },
+  % Classic solid Navy bus bar
+  ieeebus/.style={
+    draw=acadnavy, line width=0.95pt, fill=acadnavy, text=white,
+    rounded corners=0pt, align=center, inner sep=5pt,
+    font=\fontsize{8.0}{10.0}\selectfont\bfseries
+  },
+  % Compact pipeline block
+  pipeblk/.style={
+    rectangle split,
+    rectangle split parts=2,
+    rectangle split part fill={acadnavybg, white},
+    draw=acadnavy, line width=0.75pt, rounded corners=0pt,
+    inner xsep=5pt, inner ysep=3.5pt, align=center,
+    font=\fontsize{7.3}{9.2}\selectfont
+  },
+  pipeblkhi/.style={
+    rectangle split,
+    rectangle split parts=2,
+    rectangle split part fill={acadburgbg, white},
+    draw=acadburg, line width=0.85pt, rounded corners=0pt,
+    inner xsep=5pt, inner ysep=3.5pt, align=center,
+    font=\fontsize{7.3}{9.2}\selectfont
+  },
+  wire/.style={-{Stealth[length=5.5pt,width=4.0pt]}, line width=0.9pt, draw=acadink},
+  biwire/.style={{Stealth[length=4.8pt,width=3.6pt]}-{Stealth[length=4.8pt,width=3.6pt]}, line width=0.9pt, draw=acadink},
+  wlbl/.style={font=\fontsize{6.8}{7.8}\selectfont\bfseries, text=acadnavy, fill=white, inner sep=1.5pt},
+  astnode/.style={
+    draw=acadnavy, line width=0.7pt, fill=acadpaper, rounded corners=0pt,
+    inner xsep=4.5pt, inner ysep=2.5pt, font=\fontsize{6.4}{7.4}\selectfont\ttfamily, text=acadink
+  }
+}
+
+\newcommand{\bt}[1]{\textbf{\color{acadnavy}#1}}
+\newcommand{\bth}[1]{\textbf{\color{acadburg}#1}}
+
+% =========================================================================
+\begin{document}
+
+% =========================================================================
+% SLIDE 1: TRANG BÌA HỌC THUẬT (NỀN TRẮNG CHUẨN ĐẠI HỌC / IEEE)
+% =========================================================================
+{
+\setbeamertemplate{footline}{}
+\begin{frame}[plain]
+\begin{tikzpicture}[remember picture, overlay]
+  % Classic thin University header band
+  \fill[acadnavy] (current page.north west) rectangle ([yshift=-1.05cm]current page.north east);
+  \fill[acadburg] ([yshift=-1.05cm]current page.north west) rectangle ([yshift=-1.11cm]current page.north east);
+
+  \node[anchor=west, font=\fontsize{7.4}{8.6}\selectfont\bfseries\color{white}]
+    at ([xshift=0.80cm, yshift=-0.52cm]current page.north west)
+    {ĐẠI HỌC CNTT \& TRUYỀN THÔNG VIỆT -- HÀN (VKU)};
+  \node[anchor=east, font=\fontsize{7.4}{8.6}\selectfont\color{acadnavybg}]
+    at ([xshift=-0.80cm, yshift=-0.52cm]current page.north east)
+    {Học phần: Lập trình Python cho hệ thống nhúng};
+
+  % Subtle bottom academic rule
+  \draw[acadrule, line width=0.5pt]
+    ([xshift=0.80cm, yshift=0.72cm]current page.south west) --
+    ([xshift=-0.80cm, yshift=0.72cm]current page.south east);
+  \node[anchor=west, font=\fontsize{7.4}{8.5}\selectfont\color{acadgray}]
+    at ([xshift=0.80cm, yshift=0.42cm]current page.south west)
+    {Nền tảng: FPGA Gowin \texttt{GW5AST-138B} (RISC-V AE350 + CNN Accelerator)};
+  \node[anchor=east, font=\fontsize{7.4}{8.5}\selectfont\color{acadgray}]
+    at ([xshift=-0.80cm, yshift=0.42cm]current page.south east)
+    {Báo cáo tiến độ đồ án học phần};
+\end{tikzpicture}
+
+\vspace*{1.02cm}
+\begin{center}
+  {\fontsize{8.6}{10}\selectfont\bfseries\color{acadburg}\textsc{Báo cáo tiến độ đồ án môn học}}\\[0.18cm]
+  {\color{acadnavy}\rule{0.86\linewidth}{1.1pt}}\\[0.28cm]
+  {\fontsize{19}{24}\selectfont\bfseries\color{acadnavy}
+    Thiết kế mô hình AI nhận diện và đọc kí tự\\biển số trên FPGA}\\[0.24cm]
+  {\color{acadrule}\rule{0.86\linewidth}{0.55pt}}\\[0.38cm]
+
+  % Clean single-line academic author list
+  {\fontsize{9.4}{11.5}\selectfont\bfseries\color{acadink}
+    Vũ Hiếu Nghĩa \;\textbullet\; Lê Quốc Tùng \;\textbullet\; Nguyễn Thị Nguyên \;\textbullet\; Thân Nguyễn Quỳnh Trâm}\\[0.12cm]
+  {\fontsize{8.0}{9.6}\selectfont\color{acadgray}
+    RISC-V 32-bit \;\textbar\; Bộ tăng tốc CNN \;\textbar\; Camera OV5640 \;\textbar\; HDMI 720p60 \;\textbar\; Biên dịch Python $\to$ RV32IM}
+
+  \vspace{0.38cm}
+  \renewcommand{\arraystretch}{1.22}
+  \fontsize{7.8}{9.2}\selectfont
+  \begin{tabular}{@{}llll@{}}
+    \toprule
+    \textbf{Phần cứng FPGA} & \textbf{2 Mô hình AI} & \textbf{Demo MacBook} & \textbf{Firmware FPGA} \\
+    \midrule
+    Hoàn thành (\texttt{0x5B08}) & Hoàn thành (INT8) & Hoàn thành (Ảnh + 1080p) & \textbf{\color{acadburg}Đang hoàn thiện} \\
+    \bottomrule
+  \end{tabular}
+\end{center}
+\end{frame}
+}
+
+% =========================================================================
+% SLIDE 2: NỘI DUNG BÁO CÁO & THÔNG SỐ TỔNG QUAN (PURE ACADEMIC TABLES)
+% =========================================================================
+\setsec{Tổng quan}
+\begin{frame}{Nội dung báo cáo \& Thông số tổng quan}
+\vspace{0.18cm}
+\begin{columns}[T,totalwidth=\linewidth]
+  \begin{column}{0.46\linewidth}
+    {\fontsize{9.2}{11}\selectfont\bfseries\color{acadnavy}Cấu trúc trình bày}\\[0.24cm]
+    \renewcommand{\arraystretch}{1.65}
+    \fontsize{8.8}{10.5}\selectfont
+    \begin{tabular}{@{}rl@{}}
+      \toprule
+      \textbf{\color{acadnavy}I.} & Kiến trúc phần cứng FPGA \& Board thực tế \\
+      \textbf{\color{acadnavy}II.} & Trình biên dịch trực tiếp Python $\to$ \texttt{.bin} \\
+      \textbf{\color{acadnavy}III.} & Kiến trúc \& Thuật toán 2 mô hình AI (INT8) \\
+      \textbf{\color{acadnavy}IV.} & Đánh giá định lượng, Demo \& Tiến độ \\
+      \bottomrule
+    \end{tabular}
+  \end{column}
+
+  \begin{column}{0.50\linewidth}
+    {\fontsize{9.2}{11}\selectfont\bfseries\color{acadnavy}Bảng 1: Thông số tổng quan hệ thống}\\[0.24cm]
+    \renewcommand{\arraystretch}{1.35}
+    \fontsize{8.2}{9.8}\selectfont
+    \begin{tabular}{@{}ll@{}}
+      \toprule
+      \textbf{Hạng mục} & \textbf{Thông số đạt được} \\
+      \midrule
+      Chip FPGA & Gowin \texttt{GW5AST-LV138} (Tang Mega 138K) \\
+      Kiến trúc SoC & RISC-V 32-bit (AE350) + CNN $16\times 9$ PE \\
+      Hai mô hình AI & \textbf{214.173} tham số (\textbf{222,4 KB} INT8) \\
+      Độ trễ RTL & \textbf{58,28 ms} (\textbf{17,2 FPS} @ 50 MHz) \\
+      Kiểm chứng RTL & \textbf{0 byte} sai lệch trên 13 / 13 lớp \\
+      Công suất tổng & \textbf{801,56 mW} ($T_j = 34{,}8^\circ\text{C}$) \\
+      \bottomrule
+    \end{tabular}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% =========================================================================
+% SLIDE 3: SƠ ĐỒ KHỐI PHẦN CỨNG SOC (IEEE MONOCHROME/NAVY SCHEMATIC)
+% =========================================================================
+\setsec{I. Phần cứng FPGA}
+\begin{frame}{Sơ đồ khối phần cứng SoC trên \texttt{GW5AST-138B}}
+\vspace{0.08cm}
+\noindent{\centering\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}
+  % ---- LEFT: FLASH & CPU ----
+  \node[ieeeblk, minimum width=3.65cm] (flash) at (1.85, 4.35) {%
+    \bt{SPI Flash (XIP)}%
+    \nodepart{two}%
+    \textbf{16 MB} NOR\\
+    App: \textbf{28,4 KB}\\
+    Weights: \textbf{222,4 KB}%
+  };
+
+  \node[ieeeblkhi, minimum width=3.65cm] (cpu) at (1.85, 1.55) {%
+    \bth{CPU --- RISC-V 32-bit}%
+    \nodepart{two}%
+    AE350 (\textbf{48 lệnh} IM)\\
+    \textbf{400 MHz} \;\textbar\; I-Cache\\
+    ILM \textbf{64 KB} \;\textbar\; DLM \textbf{64 KB}%
+  };
+
+  % ---- CENTER: 64-BIT AHB BUS ----
+  \node[ieeebus, minimum width=2.10cm, minimum height=4.75cm] (bus) at (5.80, 2.95) {%
+    BUS\\
+    AHB-Lite\\
+    64-bit\\[6pt]
+    {\small 50 MHz}\\[12pt]
+    {\scriptsize\texttt{S0: 0x0000\_0000}}\\[4pt]
+    {\scriptsize\texttt{S1: 0x0100\_0000}}%
+  };
+
+  % ---- TOP RIGHT: RAM & HDMI ----
+  \node[ieeeblk, minimum width=3.65cm] (ram) at (9.85, 4.35) {%
+    \bt{RAM --- DDR3}%
+    \nodepart{two}%
+    \textbf{1 GB} \;\textbar\; \textbf{100 MHz}\\
+    Arbiter 3 làn\\
+    Triple VFB%
+  };
+
+  \node[ieeeblk, minimum width=3.65cm] (hdmi) at (15.0, 4.35) {%
+    \bt{Display --- HDMI}%
+    \nodepart{two}%
+    \textbf{1280$\times$720 @ 60 Hz}\\
+    Sharpen $3\times 3$ (\textbf{0 DSP})\\
+    OSD (4 khung + chữ)%
+  };
+
+  % ---- BOTTOM RIGHT: CNN & CAMERA ----
+  \node[ieeeblkhi, minimum width=3.95cm] (cnn) at (9.95, 1.55) {%
+    \bth{CNN Accelerator}%
+    \nodepart{two}%
+    \textbf{16$\times$9 PE} (144 MAC/clk)\\
+    Weight \textbf{256 KB} \;\textbar\; Fmap \textbf{2$\times$64 KB}\\
+    \textbf{50 MHz} (7,2 GOPS)%
+  };
+
+  \node[ieeeblk, minimum width=3.55cm] (cam) at (15.1, 1.55) {%
+    \bt{Camera --- CMOS}%
+    \nodepart{two}%
+    \textbf{OV5640}\\
+    \textbf{1280$\times$720 @ 30 FPS}\\
+    RGB565 \;\textbar\; PMOD1+2%
+  };
+
+  % ---- ORTHOGONAL IEEE SIGNALS ----
+  \draw[wire] (flash.south) -- node[wlbl, right=3pt]{XIP} (cpu.north);
+  \draw[biwire] (cpu.east) -- node[wlbl, above=2pt]{64-bit} (bus.west |- cpu.east);
+  \draw[biwire] (bus.east |- ram.west) -- node[wlbl, above=2pt]{S0} (ram.west);
+  \draw[biwire] (bus.east |- cnn.west) -- node[wlbl, above=2pt]{S1} (cnn.west);
+  \draw[wire] (ram.east) -- node[wlbl, above=2pt]{720p60} (hdmi.west);
+  \draw[wire] (cam.west) -- node[wlbl, above=2pt]{Gray8} node[wlbl, below=2pt]{320$\times$240} (cnn.east);
+  \draw[wire] (cam.north) -- ++(0, 0.42) -| node[wlbl, pos=0.25]{720p RGB565} ([xshift=0.55cm]ram.south);
+\end{tikzpicture}%
+}\par}
+
+\vspace{0.28cm}
+\centering
+\acaption{Hình 1}{Kiến trúc SoC trên \texttt{GW5AST-LV138} — Timing: \textbf{0 / 72.536} lỗi Setup (16 miền xung); Công suất: \textbf{801,56 mW} ($T_j = 34{,}8^\circ\text{C}$).}
+\end{frame}
+
+% =========================================================================
+% SLIDE 4: HỆ THỐNG PHẦN CỨNG THỰC TẾ (BOARD + CAMERA + LCD)
+% =========================================================================
+\setsec{I. Phần cứng FPGA}
+\begin{frame}{Hệ thống phần cứng thực tế: Board, Camera \& Màn LCD}
+\vspace{0.10cm}
+\begin{columns}[T,totalwidth=\linewidth]
+  \begin{column}{0.59\linewidth}
+    \begin{tikzpicture}
+      \node[draw=acadnavy, line width=0.65pt, inner sep=1.5pt, fill=white] {%
+        \includegraphics[width=8.25cm]{assets/fpga_hardware_setup.jpg}%
+      };
+    \end{tikzpicture}\\[0.12cm]
+    \acaption{Hình 2}{Kết nối thực tế giữa Board Tang Mega 138K Pro, Camera OV5640 và màn LCD HDMI 720p60.}
+  \end{column}
+
+  \begin{column}{0.38\linewidth}
+    {\fontsize{8.2}{9.5}\selectfont\bfseries\color{acadnavy}Bảng 2: Thông số phần cứng vật lý}\\[0.14cm]
+    \resizebox{\linewidth}{!}{%
+    \renewcommand{\arraystretch}{1.32}%
+    \fontsize{7.8}{9.4}\selectfont%
+    \begin{tabular}{@{}ll@{}}
+      \toprule
+      \textbf{Thành phần} & \textbf{Thông số kỹ thuật} \\
+      \midrule
+      \textbf{Board FPGA} & Tang Mega 138K Pro \\
+      & \texttt{GW5AST-138B} \;\textbar\; 1 GB DDR3 \\
+      \textbf{Camera CMOS} & OV5640 \;\textbar\; 720p @ 30 FPS \\
+      & RGB565 \;\textbar\; PMOD1+2 \\
+      \textbf{Màn LCD} & HDMI 7 inch \;\textbar\; 720p @ 60 Hz \\
+      & Sharpen $3\times 3$ + OSD \\
+      \textbf{Nguồn / Log} & USB-C \;\textbar\; UART2 \;\textbar\; \textbf{0,80 W} \\
+      \midrule
+      \textbf{Trạng thái} & \textbf{\color{acadnavy}Hoàn tất} (\texttt{0x5B08}, 0 lỗi) \\
+      \bottomrule
+    \end{tabular}%
+    }
+  \end{column}
+\end{columns}
+\end{frame}
+
+% =========================================================================
+% SLIDE 5: BỘ TĂNG TỐC CNN & TÀI NGUYÊN POST-PNR
+% =========================================================================
+\setsec{I. Phần cứng FPGA}
+\begin{frame}{Bộ tăng tốc \texttt{lpr\_cnn\_core} \& Tài nguyên Post-PnR}
+\noindent{\centering\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}
+  \node[pipeblk, minimum width=2.2cm] (b0) at (1.1, 0) {\bt{Fmap Bank A}\nodepart{two}\textbf{64 KB} BSRAM\\Ping / Pong};
+  \node[pipeblk, minimum width=2.1cm] (b1) at (3.85, 0) {\bt{Line Buffer}\nodepart{two}\textbf{3$\times$3} Window\\SAME / VALID};
+  \node[pipeblkhi, minimum width=2.95cm] (b2) at (6.95, 0) {\bth{PE Array (16$\times$9)}\nodepart{two}\textbf{144} MAC/clk\\\textbf{7,2 GOPS} @ 50 MHz};
+  \node[pipeblk, minimum width=2.55cm] (b3) at (10.3, 0) {\bt{Requant48}\nodepart{two}+Bias32 \;\textbar\; \textbf{1 DSP}\\48-bit Exact};
+  \node[pipeblk, minimum width=2.2cm] (b4) at (13.25, 0) {\bt{ReLU + Pool}\nodepart{two}MaxPool \textbf{2$\times$2}\\On-the-fly};
+  \node[pipeblk, minimum width=2.0cm] (b5) at (15.9, 0) {\bt{Fmap Bank B}\nodepart{two}\textbf{64 KB} BSRAM\\Ping / Pong};
+
+  \node[pipeblk, minimum width=5.2cm] (wm) at (6.95, 1.78) {%
+    \bt{Weight BSRAM --- 256 KB (dùng 222,4 KB)}\nodepart{two}%
+    \texttt{PlateNet} \textbf{48,8 KB} \;\textbar\; \texttt{PlateOCR} \textbf{173,6 KB}%
+  };
+  \node[pipeblk, minimum width=3.4cm] (fsm) at (12.85, 1.78) {%
+    \bt{Sequencer FSM}\nodepart{two}%
+    \textbf{32 B}/lớp Descriptor%
+  };
+
+  \draw[wire] (b0) -- (b1);
+  \draw[wire] (b1) -- (b2);
+  \draw[wire] (b2) -- (b3);
+  \draw[wire] (b3) -- (b4);
+  \draw[wire] (b4) -- (b5);
+  \draw[wire] (wm.south) -- node[wlbl, right=2pt]{144$\times$W8} (b2.north);
+  \draw[wire] ([xshift=1.8cm]wm.south) |- ([yshift=0.30cm]b3.north) -- (b3.north);
+  \draw[wire, dashed] (fsm.west) -- node[wlbl, above=1pt]{Addr} (wm.east);
+  \draw[wire, dashed] (fsm.south) -- ++(0,-0.20) -| (b4.north);
+\end{tikzpicture}%
+}\par}
+
+\vspace{0.22cm}
+\begin{columns}[T,totalwidth=\linewidth]
+  \begin{column}{0.51\linewidth}
+    \acaption{Hình 3}{Tỉ lệ sử dụng tài nguyên trên \texttt{GW5AST-138B} (\%).}\\[0.10cm]
+    \begin{tikzpicture}
+      \begin{axis}[
+        xbar, bar shift=0pt,
+        width=6.8cm, height=3.10cm,
+        xmin=0, xmax=118, bar width=10pt,
+        symbolic y coords={LUT+ALU,FF,DSP,BSRAM},
+        ytick={LUT+ALU,FF,DSP,BSRAM},
+        yticklabel style={font=\fontsize{7.8}{8.8}\selectfont\bfseries, color=acadink},
+        xtick={0,25,50,75,100},
+        xticklabel style={font=\fontsize{7.2}{8.2}\selectfont, color=acadgray},
+        xmajorgrids=true, grid style={acadrule!50, densely dotted},
+        axis lines*=left, axis line style={acadink, line width=0.6pt},
+        nodes near coords={\pgfmathprintnumber\pgfplotspointmeta\%},
+        nodes near coords style={font=\fontsize{7.6}{8.6}\selectfont\bfseries, color=acadink, anchor=west},
+        enlarge y limits=0.2
+      ]
+        \addplot[fill=acadburg, draw=acadburg] coordinates {(99,BSRAM)};
+        \addplot[fill=acadnavy, draw=acadnavy] coordinates {(26,DSP)};
+        \addplot[fill=acadnavy!70, draw=acadnavy] coordinates {(14,FF)};
+        \addplot[fill=acadnavy!45, draw=acadnavy] coordinates {(13,LUT+ALU)};
+      \end{axis}
+    \end{tikzpicture}
+  \end{column}
+
+  \begin{column}{0.46\linewidth}
+    \acaption{Bảng 3}{Tài nguyên Post-PnR (\texttt{CheckSum 0x5B08}).}\\[0.14cm]
+    \renewcommand{\arraystretch}{1.18}
+    \fontsize{7.8}{9.2}\selectfont
+    \begin{tabular}{@{}lrr@{}}
+      \toprule
+      \textbf{Tài nguyên} & \textbf{Đã dùng / Tổng} & \textbf{Tỉ lệ} \\
+      \midrule
+      LUT + ALU & 17.290 / 138.240 & 13\% \\
+      Flip-Flop (FF) & 18.626 / 139.140 & 14\% \\
+      Khối DSP & 76 / 298 & 26\% \\
+      BSRAM 18\,Kb & 335 / 340 & \textbf{\color{acadburg}99\%} \\
+      \midrule
+      $F_{\max}$ AHB / HDMI & 85,2 / 93,0 MHz & Đạt 100\% \\
+      \bottomrule
+    \end{tabular}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% =========================================================================
+% SLIDE 6: BIÊN DỊCH PYTHON -> AST -> RV32IM -> .BIN
+% =========================================================================
+\setsec{II. Trình biên dịch}
+\begin{frame}{Quy trình biên dịch trực tiếp: \texttt{Python} $\to$ \texttt{RV32IM} $\to$ \texttt{.bin}}
+\vspace{0.08cm}
+\noindent{\centering\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}
+  % ---- STEP 1: PYTHON ----
+  \node[ieeeblk, rectangle split part align={center, left}, minimum width=3.55cm, text width=3.3cm] (st1) at (1.8, 2.3) {%
+    \bt{(1) Mã nguồn Python}%
+    \nodepart{two}%
+    \ttfamily\fontsize{6.8}{9.4}\selectfont
+    CNN = 0x01000000\\
+    \textbf{\color{acadnavy}def} main():\\
+    \;\;v = (6 << 8) | 1\\
+    \;\;mem32[CNN] = v\\
+    \;\;\textbf{\color{acadnavy}return} v%
+  };
+
+  % ---- STEP 2: AST TREE ----
+  \node[fill=white, minimum width=4.25cm, minimum height=2.50cm] (st2box) at (6.20, 2.3) {};
+  \fill[acadnavybg]
+    ([yshift=-0.48cm]st2box.north west) rectangle (st2box.north east);
+  \draw[acadnavy, line width=0.85pt] (st2box.south west) rectangle (st2box.north east);
+  \draw[acadnavy, line width=0.65pt]
+    ([yshift=-0.48cm]st2box.north west) -- ([yshift=-0.48cm]st2box.north east);
+  \node[font=\fontsize{7.8}{9}\selectfont\bfseries\color{acadnavy}] at ([yshift=-0.24cm]st2box.north) {(2) Cây cú pháp AST};
+
+  \node[astnode] (a0) at (6.20, 2.78) {Assign};
+  \node[astnode] (a1) at (5.25, 2.12) {Subscript};
+  \node[astnode, draw=acadburg, fill=acadburgbg] (a2) at (7.28, 2.12) {Const: 0x601};
+  \node[astnode, font=\fontsize{5.9}{6.9}\selectfont\ttfamily] (a3) at (5.45, 1.42) {mem32[0x01000000]};
+  \draw[wire] (a0) -- (a1);
+  \draw[wire] (a0) -- (a2);
+  \draw[wire] (a1.south) -- (a1.south |- a3.north);
+
+  % ---- STEP 3: RV32IM ----
+  \node[ieeeblk, rectangle split part align={center, left}, minimum width=3.75cm, text width=3.5cm] (st3) at (10.75, 2.3) {%
+    \bt{(3) Hợp ngữ RV32IM}%
+    \nodepart{two}%
+    \ttfamily\fontsize{6.8}{9.4}\selectfont
+    \textbf{\color{acadnavy}addi} t0, x0, 0x601\\
+    \textbf{\color{acadnavy}lui} \ t1, 0x01000\\
+    \textbf{\color{acadnavy}sw} \ \ t0, 0(t1)\\
+    \textbf{\color{acadnavy}addi} a0, t0, 0\\
+    \textbf{\color{acadnavy}jalr} x0, 0(ra)%
+  };
+
+  % ---- STEP 4: REAL BIN HEX ----
+  \node[ieeeblkhi, rectangle split part align={center, left}, minimum width=3.55cm, text width=3.3cm] (st4) at (15.0, 2.3) {%
+    \bth{(4) Mã máy .bin (Hex)}%
+    \nodepart{two}%
+    \ttfamily\fontsize{6.8}{9.4}\selectfont
+    \textbf{0x60100293} {\color{acadgray}(I)}\\
+    \textbf{0x010002B7} {\color{acadgray}(U)}\\
+    \textbf{0x00532023} {\color{acadgray}(S)}\\
+    \textbf{0x00028513} {\color{acadgray}(I)}\\
+    \textbf{0x00008067} {\color{acadgray}(ret)}%
+  };
+
+  \draw[wire] (st1.east) -- (st2box.west);
+  \draw[wire] (st2box.east) -- (st3.west);
+  \draw[wire] (st3.east) -- (st4.west);
+\end{tikzpicture}%
+}\par}
+
+\vspace{0.34cm}
+\noindent{\centering\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}
+  \node[draw=acadnavy, fill=acadnavybg, line width=0.8pt, minimum width=3.4cm, minimum height=1.12cm, align=center, font=\fontsize{7.6}{9.4}\selectfont] (f0) at (1.7, 0) {%
+    \textbf{\color{acadnavy}STARTUP (146 B)}\\I-Cache, ILM/DLM, \texttt{sp}%
+  };
+  \node[draw=acadnavy, fill=white, line width=0.8pt, minimum width=2.4cm, minimum height=1.12cm, align=center, font=\fontsize{7.6}{9.4}\selectfont, right=0pt of f0] (f1) {%
+    \textbf{\color{acadnavy}Entry (16 B)}\\\texttt{jal ra, main}%
+  };
+  \node[draw=acadnavy, fill=acadpaper, line width=0.8pt, minimum width=6.0cm, minimum height=1.12cm, align=center, font=\fontsize{7.6}{9.4}\selectfont, right=0pt of f1] (f2) {%
+    \textbf{\color{acadburg}.text --- Mã máy RV32IM}\\CNN, NMS, CTC, HDMI OSD, UART2%
+  };
+  \node[draw=acadnavy, fill=white, line width=0.8pt, minimum width=3.7cm, minimum height=1.12cm, align=center, font=\fontsize{7.6}{9.4}\selectfont, right=0pt of f2] (f3) {%
+    \textbf{\color{acadnavy}.rodata}\\Bảng tra, chuỗi VN%
+  };
+
+  \node[font=\fontsize{6.8}{7.8}\selectfont\ttfamily\color{acadgray}, anchor=north west] at (f0.south west) {0x8000\_0000 (Flash 0x600000)};
+  \node[font=\fontsize{6.8}{7.8}\selectfont\ttfamily\color{acadgray}, anchor=north east] at (f3.south east) {+28,4 KB \;\textbar\; Không phụ thuộc C/GCC};
+\end{tikzpicture}%
+}\par}
+
+\vspace{0.18cm}
+\centering
+\acaption{Hình 4}{Minh họa sinh mã lệnh từ \texttt{py2bin.py} và bố cục tệp nhị phân \texttt{lpr\_ae350\_app.bin} trên SPI Flash XIP.}
+\end{frame}
+
+% =========================================================================
+% SLIDE 7: KHUÔN DẠNG RV32IM & THUẬT TOÁN BIÊN DỊCH
+% =========================================================================
+\setsec{II. Trình biên dịch}
+\begin{frame}{Khuôn dạng lệnh RV32IM \& Thuật toán \texttt{py2bin.py}}
+\vspace{0.08cm}
+\begin{columns}[T,totalwidth=\linewidth]
+  \begin{column}{0.47\linewidth}
+    \acaption{Hình 5}{6 khuôn dạng lệnh 32-bit chuẩn RISC-V (RV32IM).}\\[0.12cm]
+    \resizebox{\linewidth}{!}{%
+    \begin{tikzpicture}[
+      bf/.style={draw=acadink, line width=0.55pt, minimum height=0.50cm, font=\fontsize{5.8}{7}\selectfont\ttfamily, align=center, inner sep=1pt}
+    ]
+      \node[font=\tiny\color{acadgray}] at (0.42, 0.36) {31};
+      \node[font=\tiny\color{acadgray}] at (6.76, 0.36) {0};
+      \node[font=\scriptsize\bfseries\color{acadnavy}, anchor=east] at (0, 0) {R};
+      \node[bf, fill=acadnavybg, minimum width=1.4cm, anchor=west] at (0.1,0) {funct7};
+      \node[bf, fill=white, minimum width=1.0cm, anchor=west] at (1.5,0) {rs2};
+      \node[bf, fill=white, minimum width=1.0cm, anchor=west] at (2.5,0) {rs1};
+      \node[bf, fill=acadnavybg, minimum width=0.65cm, anchor=west] at (3.5,0) {f3};
+      \node[bf, fill=acadpaper, minimum width=1.15cm, anchor=west] at (4.15,0) {rd};
+      \node[bf, fill=acadburgbg, minimum width=1.5cm, anchor=west] at (5.3,0) {opcode};
+
+      \node[font=\scriptsize\bfseries\color{acadnavy}, anchor=east] at (0, -0.58) {I};
+      \node[bf, fill=acadnavybg, minimum width=2.4cm, anchor=west] at (0.1,-0.58) {imm[11:0]};
+      \node[bf, fill=white, minimum width=1.0cm, anchor=west] at (2.5,-0.58) {rs1};
+      \node[bf, fill=acadnavybg, minimum width=0.65cm, anchor=west] at (3.5,-0.58) {f3};
+      \node[bf, fill=acadpaper, minimum width=1.15cm, anchor=west] at (4.15,-0.58) {rd};
+      \node[bf, fill=acadburgbg, minimum width=1.5cm, anchor=west] at (5.3,-0.58) {opcode};
+
+      \node[font=\scriptsize\bfseries\color{acadnavy}, anchor=east] at (0, -1.16) {S};
+      \node[bf, fill=acadnavybg, minimum width=1.4cm, anchor=west] at (0.1,-1.16) {imm[11:5]};
+      \node[bf, fill=white, minimum width=1.0cm, anchor=west] at (1.5,-1.16) {rs2};
+      \node[bf, fill=white, minimum width=1.0cm, anchor=west] at (2.5,-1.16) {rs1};
+      \node[bf, fill=acadnavybg, minimum width=0.65cm, anchor=west] at (3.5,-1.16) {f3};
+      \node[bf, fill=acadnavybg, minimum width=1.15cm, anchor=west] at (4.15,-1.16) {imm[4:0]};
+      \node[bf, fill=acadburgbg, minimum width=1.5cm, anchor=west] at (5.3,-1.16) {opcode};
+
+      \node[font=\scriptsize\bfseries\color{acadnavy}, anchor=east] at (0, -1.74) {B};
+      \node[bf, fill=acadnavybg, minimum width=1.4cm, anchor=west] at (0.1,-1.74) {imm[12,10:5]};
+      \node[bf, fill=white, minimum width=1.0cm, anchor=west] at (1.5,-1.74) {rs2};
+      \node[bf, fill=white, minimum width=1.0cm, anchor=west] at (2.5,-1.74) {rs1};
+      \node[bf, fill=acadnavybg, minimum width=0.65cm, anchor=west] at (3.5,-1.74) {f3};
+      \node[bf, fill=acadnavybg, minimum width=1.15cm, anchor=west] at (4.15,-1.74) {imm[4:1,11]};
+      \node[bf, fill=acadburgbg, minimum width=1.5cm, anchor=west] at (5.3,-1.74) {opcode};
+
+      \node[font=\scriptsize\bfseries\color{acadnavy}, anchor=east] at (0, -2.32) {U/J};
+      \node[bf, fill=acadnavybg, minimum width=4.05cm, anchor=west] at (0.1,-2.32) {imm[31:12] / offset[20:1]};
+      \node[bf, fill=acadpaper, minimum width=1.15cm, anchor=west] at (4.15,-2.32) {rd};
+      \node[bf, fill=acadburgbg, minimum width=1.5cm, anchor=west] at (5.3,-2.32) {opcode};
+    \end{tikzpicture}%
+    }
+
+    \vspace{0.20cm}
+    \renewcommand{\arraystretch}{1.20}
+    \fontsize{7.2}{8.8}\selectfont
+    \begin{tabular}{@{}lp{4.95cm}@{}}
+      \toprule
+      \multicolumn{2}{@{}l}{\textbf{\color{acadnavy}Tập lệnh hỗ trợ: 35 lệnh \texttt{RV32IM + Zicsr}}} \\
+      \midrule
+      \textbf{ALU} & \texttt{add sub mul mulh div rem sll sra and or xor slt} \\
+      \textbf{MEM} & \texttt{lw lh lhu lb lbu sw sh sb} \\
+      \textbf{CTRL} & \texttt{beq bne blt bge jal jalr lui csrrs} \\
+      \bottomrule
+    \end{tabular}
+  \end{column}
+
+  \begin{column}{0.50\linewidth}
+    \vspace{0.18cm}
+    \begin{algobox}{Algorithm 1: Biên dịch \texttt{py2bin.py} ($\mathcal{P} \to \texttt{.bin}$)}
+      \begin{algorithmic}[1]
+        \Require Mã nguồn Python $\mathcal{P}$, nền Flash $B_0 = \texttt{0x80000000}$
+        \Ensure Ảnh nhị phân \texttt{lpr\_ae350\_app.bin}
+        \State $\text{emit}(\texttt{STARTUP}_{146\text{B}},\; \texttt{jal main})$
+        \State $\mathcal{T} \gets \operatorname{ast.parse}(\mathcal{P})$; \quad $\texttt{.rodata} \gets \text{const}(\mathcal{T})$
+        \For{$f \in \mathcal{T}.\text{FunctionDef}$}
+          \State $\text{emit\_prologue}(\texttt{ra, s0, a0..a7})$
+          \State $\text{codegen}(f.\text{body}) \to \texttt{R/I/S/B/U/J}$
+          \State $\text{emit\_epilogue}(\texttt{jalr x0, 0(ra)})$
+        \EndFor
+        \State $\text{backpatch\_pc\_offsets}(\texttt{.text})$
+        \State \Return $\texttt{STARTUP} \Vert \texttt{.text} \Vert \texttt{.rodata}$
+      \end{algorithmic}
+    \end{algobox}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% =========================================================================
+% SLIDE 8: PIPELINE AI 2 GIAI ĐOẠN & LƯỢNG TỬ HÓA INT8
+% =========================================================================
+\setsec{III. Mô hình AI}
+\begin{frame}{Pipeline AI 2 giai đoạn \& Lượng tử hóa INT8 Bit-Exact}
+\noindent{\centering\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}
+  \node[pipeblk, minimum width=2.45cm] (p0) at (1.25, 0) {\bt{Input}\nodepart{two}\textbf{320$\times$240}\\Gray8};
+  \node[pipeblkhi, minimum width=2.85cm] (p1) at (4.5, 0) {\bth{PlateNet-T+}\nodepart{two}6 lớp INT8\\\textbf{22,27 ms}};
+  \node[pipeblk, minimum width=2.6cm] (p2) at (7.85, 0) {\bt{NMS + Crop}\nodepart{two}RISC-V\\160$\times$48};
+  \node[pipeblkhi, minimum width=2.85cm] (p3) at (11.2, 0) {\bth{PlateOCR\_CTC}\nodepart{two}7 lớp INT8\\\textbf{36,01 ms}};
+  \node[pipeblk, minimum width=2.55cm] (p4) at (14.5, 0) {\bt{CTC 60 bước}\nodepart{two}1 \& 2 dòng\\\texttt{29A-123.53}};
+  \draw[wire] (p0) -- (p1);
+  \draw[wire] (p1) -- (p2);
+  \draw[wire] (p2) -- (p3);
+  \draw[wire] (p3) -- (p4);
+\end{tikzpicture}%
+}\par}
+
+\vspace{0.24cm}
+\begin{columns}[T,totalwidth=\linewidth]
+  \begin{column}{0.61\linewidth}
+    \acadbox{\linewidth}{%
+      {\fontsize{8.2}{9.4}\selectfont\bfseries\color{acadnavy}Lượng tử hóa \texttt{Conv+BN} \& \texttt{requant48} (0 phép dấu phẩy động)}\\[0.08cm]
+      \fontsize{7.5}{9.4}\selectfont
+      \begin{align}
+        s_w^{(c)} &= \tfrac{\max |W_c|}{127}, \qquad
+        W_q^{(c)} = \operatorname{clip}_{[-127,127]}\!\left(\operatorname{round}\!\left(\tfrac{W_c}{s_w^{(c)}}\right)\right) \\
+        b_q^{(c)} &= \operatorname{round}\!\left(\tfrac{b_c}{s_x s_w^{(c)}}\right), \qquad
+        \tfrac{s_x s_w^{(c)}}{s_y} \approx M_c \cdot 2^{-s_c} \\
+        \operatorname{acc}_{c,y,x} &= b_q^{(c)} + \textstyle\sum_{k=0}^{C_{\text{in}}-1}\sum_{u,v=-1}^{1} W_q^{(c,k,u,v)}\, X_q^{(k,y+u,x+v)} \\
+        Y_q^{(c,y,x)} &= \operatorname{clip}_{[l,\,127]}\!\left(\left\lfloor \frac{\operatorname{acc}_{c,y,x}\cdot M_c + 2^{s_c - 1}}{2^{s_c}} \right\rfloor\right)
+      \end{align}
+      \centering\fontsize{7.2}{8.6}\selectfont\color{acadgray}
+      $M_c \in [2^{14}, 2^{15}\!-\!1]$ \;\textbar\; $l=0$ (ReLU),\; $l=-128$ (Head)
+    }
+  \end{column}
+
+  \begin{column}{0.36\linewidth}
+    \acaption{Bảng 4}{Kiểm chứng Bit-Exact RTL.}\\[0.14cm]
+    \renewcommand{\arraystretch}{1.38}
+    \fontsize{7.8}{9.4}\selectfont
+    \begin{tabular}{@{}lr@{}}
+      \toprule
+      \textbf{Chỉ tiêu kiểm chứng} & \textbf{Kết quả} \\
+      \midrule
+      Sai lệch 13 / 13 lớp & \textbf{\color{acadburg}0 byte} \\
+      \texttt{PlateNet-T+} & \textbf{400 / 400 B} \\
+      \texttt{PlateOCR\_CTC} & \textbf{3.840 / 3.840 B} \\
+      Gói \texttt{LPRW v1.0} & \textbf{222,4 KB} (CRC32) \\
+      Tổng số phép tính & \textbf{61,55M MAC} \\
+      \bottomrule
+    \end{tabular}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% =========================================================================
+% SLIDE 9: MÔ HÌNH 1 — PlateNet-T+ (6 LỚP)
+% =========================================================================
+\setsec{III. Mô hình AI}
+\begin{frame}{Mô hình 1: Kiến trúc \texttt{PlateNet-T+} (6 lớp)}
+\noindent{\centering\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}
+  \node[pipeblk, minimum width=1.75cm] (x0) at (0.9, 0) {\bt{Input}\nodepart{two}$1\!\times\!128\!\times\!160$\\Gray8};
+  \node[pipeblk, minimum width=1.75cm] (l0) at (3.45, 0) {\bt{L0 (C3+P2)}\nodepart{two}$8\!\times\!64\!\times\!80$\\\textbf{40,96 KB}};
+  \node[pipeblk, minimum width=1.75cm] (l1) at (6.0, 0) {\bt{L1 (C3+P2)}\nodepart{two}$16\!\times\!32\!\times\!40$\\20,48 KB};
+  \node[pipeblk, minimum width=1.75cm] (l2) at (8.55, 0) {\bt{L2 (C3+P2)}\nodepart{two}$32\!\times\!16\!\times\!20$\\10,24 KB};
+  \node[pipeblk, minimum width=1.75cm] (l3) at (11.1, 0) {\bt{L3 (C3+P2)}\nodepart{two}$48\!\times\!8\!\times\!10$\\3,84 KB};
+  \node[pipeblk, minimum width=1.75cm] (l4) at (13.65, 0) {\bt{L4 (C3)}\nodepart{two}$48\!\times\!8\!\times\!10$\\3,84 KB};
+  \node[pipeblkhi, minimum width=1.95cm] (l5) at (16.3, 0) {\bth{L5 (Head)}\nodepart{two}$5\!\times\!8\!\times\!10$\\$(t_0\dots t_4)$};
+
+  \foreach \a/\b in {x0/l0, l0/l1, l1/l2, l2/l3, l3/l4, l4/l5}{\draw[wire] (\a) -- (\b);}
+\end{tikzpicture}%
+}\par}
+
+\vspace{0.26cm}
+\begin{columns}[T,totalwidth=\linewidth]
+  \begin{column}{0.61\linewidth}
+    \acaption{Bảng 5}{Cấu trúc 6 lớp mạng \texttt{PlateNet-T+}.}\\[0.12cm]
+    \resizebox{\linewidth}{!}{%
+    \renewcommand{\arraystretch}{1.24}%
+    \setlength{\tabcolsep}{4.5pt}%
+    \fontsize{7.6}{9.0}\selectfont%
+    \begin{tabular}{@{}lcccr@{}}
+      \toprule
+      \textbf{Lớp} & \textbf{Vào ($C\!\times\!H\!\times\!W$)} & \textbf{Ra ($C\!\times\!H\!\times\!W$)} & \textbf{Cấu hình} & \textbf{Fmap (B)} \\
+      \midrule
+      \texttt{L0} & $1\times 128\times 160$ & $8\times 64\times 80$ & Conv3$\times$3, ReLU, P2 & \textbf{\color{acadburg}40.960} \\
+      \texttt{L1} & $8\times 64\times 80$ & $16\times 32\times 40$ & Conv3$\times$3, ReLU, P2 & 20.480 \\
+      \texttt{L2} & $16\times 32\times 40$ & $32\times 16\times 20$ & Conv3$\times$3, ReLU, P2 & 10.240 \\
+      \texttt{L3} & $32\times 16\times 20$ & $48\times 8\times 10$ & Conv3$\times$3, ReLU, P2 & 3.840 \\
+      \texttt{L4} & $48\times 8\times 10$ & $48\times 8\times 10$ & Conv3$\times$3, ReLU & 3.840 \\
+      \texttt{L5} & $48\times 8\times 10$ & $5\times 8\times 10$ & Conv3$\times$3 Linear & 400 \\
+      \bottomrule
+    \end{tabular}%
+    }
+  \end{column}
+
+  \begin{column}{0.36\linewidth}
+    \acaption{Bảng 6}{Thông số thiết kế \texttt{PlateNet-T+}.}\\[0.12cm]
+    \renewcommand{\arraystretch}{1.30}
+    \fontsize{7.8}{9.2}\selectfont
+    \begin{tabular}{@{}lr@{}}
+      \toprule
+      \textbf{Thông số} & \textbf{Giá trị} \\
+      \midrule
+      Số tham số & \textbf{42.861} \\
+      Trọng số INT8 & \textbf{48,8 KB} \\
+      Tổng số MAC & \textbf{19,53M} \\
+      Độ trễ RTL & \textbf{\color{acadburg}22,27 ms} (44,9 FPS) \\
+      Đỉnh Fmap & \textbf{40,96 KB} ($< 64$ KB) \\
+      \bottomrule
+    \end{tabular}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% =========================================================================
+% SLIDE 10: THUẬT TOÁN GIẢI MÃ PlateNet-T+ & NMS
+% =========================================================================
+\setsec{III. Mô hình AI}
+\begin{frame}{Thuật toán giải mã \texttt{PlateNet-T+} \& Lọc NMS}
+\vspace{0.08cm}
+\begin{columns}[T,totalwidth=\linewidth]
+  \begin{column}{0.46\linewidth}
+    \acadbox{\linewidth}{%
+      {\fontsize{8.2}{9.4}\selectfont\bfseries\color{acadnavy}Giải mã Anchor-Free ($10\times 8$, $S = 16$)}\\[0.08cm]
+      \fontsize{7.6}{9.8}\selectfont
+      \begin{align}
+        \mathbf{t} &= s_y \cdot \mathbf{Y}_q(:, g_y, g_x), \quad p = \sigma(t_0) \\
+        c_{x,y} &= \bigl(g_{x,y} + \sigma(t_{1,2})\bigr)\cdot 16 \\
+        w &= 32\,e^{t_3}, \qquad h = 12\,e^{t_4} \\
+        x_{1,2} &= c_x \mp \tfrac{w}{2}, \qquad y_{1,2} = c_y \mp \tfrac{h}{2} \\
+        \operatorname{IoU}(A,B) &= \frac{|A \cap B|}{|A \cup B|}
+      \end{align}
+    }
+
+    \vspace{0.20cm}
+    \renewcommand{\arraystretch}{1.20}
+    \fontsize{7.6}{9.0}\selectfont
+    \begin{tabular}{@{}cccc@{}}
+      \toprule
+      $\tau_{\text{conf}}$ & $\tau_{\text{IoU}}$ & Tối đa / khung & Mở rộng biên \\
+      \midrule
+      \textbf{0,55} & \textbf{0,45} & \textbf{4 biển} & \textbf{+5\%} \\
+      \bottomrule
+    \end{tabular}
+  \end{column}
+
+  \begin{column}{0.51\linewidth}
+    \vspace{0.04cm}
+    \begin{algobox}{Algorithm 2: Giải mã Anchor-Free \& NMS}
+      \begin{algorithmic}[1]
+        \Require $\mathbf{Y}_q \in \mathbb{Z}^{5\times 8\times 10}$, $s_y$, ảnh $\mathbf{I}$
+        \Ensure Tập ảnh cắt $\mathcal{R}$ ($160\times 48$)
+        \State $\mathcal{C} \gets \emptyset$
+        \For{$(g_y, g_x) \in [0..7] \times [0..9]$}
+          \State $\mathbf{t} \gets s_y \mathbf{Y}_q(:, g_y, g_x)$; \quad $p \gets \sigma(t_0)$
+          \If{$p \ge \tau_{\text{conf}}$}
+            \State $\mathcal{C} \gets \mathcal{C} \cup \{(\text{box}(\mathbf{t}, g_x, g_y),\, p)\}$
+          \EndIf
+        \EndFor
+        \State $\mathcal{K} \gets \emptyset$
+        \While{$\mathcal{C} \neq \emptyset \;\land\; |\mathcal{K}| < 4$}
+          \State $b^\star \gets \arg\max_{b \in \mathcal{C}} b.p$; \quad $\mathcal{K} \gets \mathcal{K} \cup \{b^\star\}$
+          \State $\mathcal{C} \gets \{b \in \mathcal{C}\setminus\{b^\star\} \mid \operatorname{IoU}(b^\star, b) < \tau_{\text{IoU}}\}$
+        \EndWhile
+        \State \Return $\mathcal{R} = \{\operatorname{crop}_{160\times 48}(\mathbf{I},\, b \pm 5\%) \mid b \in \mathcal{K}\}$
+      \end{algorithmic}
+    \end{algobox}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% =========================================================================
+% SLIDE 11: MÔ HÌNH 2 — PlateOCR_CTC (7 LỚP)
+% =========================================================================
+\setsec{III. Mô hình AI}
+\begin{frame}{Mô hình 2: Kiến trúc \texttt{PlateOCR\_CTC} (7 lớp)}
+\noindent{\centering\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}
+  \node[pipeblk, minimum width=1.7cm] (o0) at (0.85, 0) {\bt{Crop}\nodepart{two}$1\!\times\!48\!\times\!160$\\Gray8};
+  \node[pipeblk, minimum width=1.9cm] (o1) at (3.25, 0) {\bt{L0, L1}\nodepart{two}$32\!\times\!12\!\times\!40$\\SAME + P2};
+  \node[pipeblk, minimum width=2.1cm] (o2) at (5.95, 0) {\bt{L2 $\to$ L5}\nodepart{two}$64\!\times\!4\!\times\!32$\\4$\times$ VALID};
+  \node[pipeblkhi, minimum width=2.2cm] (o3) at (8.85, 0) {\bth{L6 (Head)}\nodepart{two}$64\!\times\!2\!\times\!30$\\Signed};
+
+  \node[pipeblk, minimum width=2.95cm] (r0) at (12.45, 0.72) {\bt{Hàng trên ($y=0$)}\nodepart{two}Ch $0..31 \times 30$ (\texttt{29A})};
+  \node[pipeblk, minimum width=2.95cm] (r1) at (12.45, -0.72) {\bt{Hàng dưới ($y=1$)}\nodepart{two}Ch $32..63 \times 30$ (\texttt{123.53})};
+  \node[pipeblkhi, minimum width=2.3cm] (ctc) at (15.9, 0) {\bth{CTC}\nodepart{two}$T = 60 \times 32$\\1 \& 2 dòng};
+
+  \draw[wire] (o0) -- (o1);
+  \draw[wire] (o1) -- (o2);
+  \draw[wire] (o2) -- (o3);
+  \draw[wire] (o3.east) -- ++(0.35,0) |- (r0.west);
+  \draw[wire] (o3.east) -- ++(0.35,0) |- (r1.west);
+  \draw[wire] (r0.east) -| ([xshift=-0.35cm]ctc.west) -- (ctc.west);
+  \draw[wire] (r1.east) -| ([xshift=-0.35cm]ctc.west);
+\end{tikzpicture}%
+}\par}
+
+\vspace{0.22cm}
+\begin{columns}[T,totalwidth=\linewidth]
+  \begin{column}{0.61\linewidth}
+    \acaption{Bảng 7}{Cấu trúc 7 lớp \texttt{PlateOCR\_CTC} (thuần Conv $3\times 3$, 0 LSTM).}\\[0.10cm]
+    \resizebox{\linewidth}{!}{%
+    \renewcommand{\arraystretch}{1.15}%
+    \setlength{\tabcolsep}{4.5pt}%
+    \fontsize{7.4}{8.8}\selectfont%
+    \begin{tabular}{@{}lcccr@{}}
+      \toprule
+      \textbf{Lớp} & \textbf{Vào ($C\!\times\!H\!\times\!W$)} & \textbf{Ra ($C\!\times\!H\!\times\!W$)} & \textbf{Cấu hình} & \textbf{Fmap (B)} \\
+      \midrule
+      \texttt{L0} & $1\times 48\times 160$ & $16\times 24\times 80$ & SAME, ReLU, P2 & \textbf{\color{acadburg}30.720} \\
+      \texttt{L1} & $16\times 24\times 80$ & $32\times 12\times 40$ & SAME, ReLU, P2 & 15.360 \\
+      \texttt{L2} & $32\times 12\times 40$ & $64\times 10\times 38$ & VALID, ReLU & 24.320 \\
+      \texttt{L3} & $64\times 10\times 38$ & $64\times 8\times 36$ & VALID, ReLU & 18.432 \\
+      \texttt{L4} & $64\times 8\times 36$ & $64\times 6\times 34$ & VALID, ReLU & 13.056 \\
+      \texttt{L5} & $64\times 6\times 34$ & $64\times 4\times 32$ & VALID, ReLU & 8.192 \\
+      \texttt{L6} & $64\times 4\times 32$ & $64\times 2\times 30$ & VALID Signed & 3.840 \\
+      \bottomrule
+    \end{tabular}%
+    }
+  \end{column}
+
+  \begin{column}{0.36\linewidth}
+    \acaption{Bảng 8}{Thông số thiết kế \texttt{PlateOCR\_CTC}.}\\[0.10cm]
+    \renewcommand{\arraystretch}{1.30}
+    \fontsize{7.8}{9.2}\selectfont
+    \begin{tabular}{@{}lr@{}}
+      \toprule
+      \textbf{Thông số} & \textbf{Giá trị} \\
+      \midrule
+      Số tham số & \textbf{171.312} \\
+      Trọng số INT8 & \textbf{173,6 KB} \\
+      Tổng số MAC & \textbf{42,02M} \\
+      Độ trễ RTL & \textbf{\color{acadburg}36,01 ms} (27,8 FPS) \\
+      Định dạng đọc & Biển 1 \& 2 dòng \\
+      \bottomrule
+    \end{tabular}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% =========================================================================
+% SLIDE 12: THUẬT TOÁN GIẢI MÃ DUAL-ROW CTC 60 BƯỚC
+% =========================================================================
+\setsec{III. Mô hình AI}
+\begin{frame}{Thuật toán giải mã Dual-Row CTC 60 bước}
+\vspace{0.08cm}
+\begin{columns}[T,totalwidth=\linewidth]
+  \begin{column}{0.46\linewidth}
+    \acadbox{\linewidth}{%
+      {\fontsize{8.2}{9.4}\selectfont\bfseries\color{acadnavy}Ánh xạ Tensor $\mathbf{Z} \in \mathbb{Z}^{64\times 2\times 30} \to T=60$}\\[0.08cm]
+      \fontsize{7.6}{9.6}\selectfont
+      \begin{align}
+        L_{t, c} &= \begin{cases}
+          s_y \cdot Z_{c,\, 0,\, t}, & 0 \le t < 30, \\[2pt]
+          s_y \cdot Z_{c+32,\, 1,\, t-30}, & 30 \le t < 60.
+        \end{cases} \\[4pt]
+        \hat{k}_t &= \arg\max_{c \in [0,31]} Z_{t, c}, \quad
+        \hat{\mathbf{y}} = \mathcal{B}(\hat{k}_0, \dots, \hat{k}_{59})
+      \end{align}
+    }
+
+    \vspace{0.20cm}
+    \renewcommand{\arraystretch}{1.24}
+    \fontsize{7.4}{8.8}\selectfont
+    \begin{tabular}{@{}ll@{}}
+      \toprule
+      \multicolumn{2}{@{}l}{\textbf{\color{acadnavy}Từ điển ký tự VN ($|\Sigma| = 31 + \epsilon$)}} \\
+      \midrule
+      \textbf{0..9} & \texttt{0123456789} \;\textbar\; \textbf{31:} $\epsilon$ (blank) \\
+      \textbf{10..30} & \texttt{ABCDEFGHKLMNPRSTUVXYZ} \\
+      \textbf{Thực thi} & So sánh INT8 trực tiếp ($< 0{,}05$ ms) \\
+      \bottomrule
+    \end{tabular}
+  \end{column}
+
+  \begin{column}{0.51\linewidth}
+    \vspace{0.06cm}
+    \begin{algobox}{Algorithm 3: Giải mã Dual-Row Greedy CTC}
+      \begin{algorithmic}[1]
+        \Require $\mathbf{Z} \in \mathbb{Z}^{64\times 2\times 30}$, $\Sigma[0..30]$, $\epsilon = 31$
+        \Ensure Chuỗi biển số chuẩn VN $S_{\text{fmt}}$
+        \State $S \gets \varnothing$; \quad $\text{prev} \gets -1$
+        \For{$t = 0 \dots 59$}
+          \State $(r, x, c_0) \gets (0, t, 0)$ \textbf{if} $t < 30$ \textbf{else} $(1, t\!-\!30, 32)$
+          \State $\hat{k} \gets \arg\max_{c \in [0,31]} Z_{c_0 + c,\, r,\, x}$
+          \If{$\hat{k} \neq \text{prev} \;\land\; \hat{k} \neq \epsilon$}
+            \State $S \gets S \Vert \Sigma[\hat{k}]$
+          \EndIf
+          \State $\text{prev} \gets \hat{k}$
+        \EndFor
+        \State \Return $\operatorname{FormatVN}(S)$ \Comment{\texttt{29A-123.53}}
+      \end{algorithmic}
+    \end{algobox}
+  \end{column}
+\end{columns}
+\end{frame}
+
+% =========================================================================
+% SLIDE 13: ĐÁNH GIÁ ĐỊNH LƯỢNG FP32 vs INT8 FPGA
+% =========================================================================
+\setsec{IV. Kết quả \& Tiến độ}
+\begin{frame}{Đánh giá định lượng: \texttt{FP32} vs \texttt{INT8} (FPGA)}
+\vspace{0.08cm}
+\begin{columns}[T,totalwidth=\linewidth]
+  \begin{column}{0.48\linewidth}
+    \begin{tikzpicture}
+      \begin{axis}[
+        ybar=3pt,
+        width=7.0cm, height=4.95cm,
+        bar width=13pt,
+        ymin=60, ymax=102,
+        ytick={60,70,80,90,100},
+        yticklabel style={font=\fontsize{7.4}{8.4}\selectfont, color=acadgray},
+        symbolic x coords={Det Clean,Det Cam,OCR Char,OCR Full},
+        xtick=data,
+        xticklabel style={font=\fontsize{7.4}{8.4}\selectfont\bfseries, color=acadink},
+        ymajorgrids=true, grid style={acadrule!55, densely dotted},
+        axis lines*=left, axis line style={acadink, line width=0.6pt},
+        enlarge x limits=0.17,
+        legend style={
+          at={(0.5,-0.15)}, anchor=north, legend columns=2,
+          draw=none, font=\fontsize{7.6}{8.6}\selectfont, /tikz/every even column/.style={column sep=14pt}
+        },
+        nodes near coords,
+        every node near coord/.append style={font=\fontsize{7.0}{8.0}\selectfont\bfseries, color=acadink, yshift=1pt},
+        point meta=explicit symbolic
+      ]
+        \addplot[fill=acadnavy, draw=acadnavy] coordinates {
+          (Det Clean,86.14) [86,1]
+          (Det Cam,85.93) [85,9]
+          (OCR Char,92.86) [92,9]
+          (OCR Full,76.92) [76,9]
+        };
+        \addplot[fill=acadburg, draw=acadburg] coordinates {
+          (Det Clean,85.71) [85,7]
+          (Det Cam,84.21) [84,2]
+          (OCR Char,92.99) [93,0]
+          (OCR Full,76.92) [76,9]
+        };
+        \legend{FP32 (PyTorch), INT8 (FPGA)}
+      \end{axis}
+    \end{tikzpicture}\\[0.04cm]
+    \centering\acaption{Hình 6}{So sánh độ chính xác FP32 và INT8 (\%).}
+  \end{column}
+
+  \begin{column}{0.50\linewidth}
+    \acaption{Bảng 9}{Kết quả định lượng trên tập kiểm thử (Fold 0).}\\[0.10cm]
+    \resizebox{\linewidth}{!}{%
+    \renewcommand{\arraystretch}{1.22}%
+    \setlength{\tabcolsep}{4.5pt}%
+    \fontsize{7.5}{9.0}\selectfont%
+    \begin{tabular}{@{}lccr@{}}
+      \toprule
+      \textbf{Tập kiểm thử} & \textbf{FP32} & \textbf{INT8} & \textbf{$\Delta$} \\
+      \midrule
+      \texttt{Det val\_clean} ($273$) & 95,06\% & — & $P\!=\!95{,}3\%$ \\
+      \texttt{Det test\_clean} ($260$) & 86,14\% & \textbf{85,71\%} & $-0{,}43\%$ \\
+      \texttt{Det test\_cam} ($260$) & 85,93\% & \textbf{84,21\%} & $-1{,}72\%$ \\
+      \midrule
+      \texttt{OCR Real} ($91$) & 92,9 / 76,9\% & \textbf{93,0 / 76,9\%} & \textbf{\color{acadnavy}+0,13\%} \\
+      \;\;Biển 1 dòng ($47$) & 93,9 / 78,7\% & \textbf{94,2 / 78,7\%} & \textbf{\color{acadnavy}+0,25\%} \\
+      \;\;Biển 2 dòng ($44$) & 91,8 / 75,0\% & \textbf{91,8 / 75,0\%} & 0,00\% \\
+      \texttt{OCR Synth31} ($1.000$) & 87,6 / 65,7\% & \textbf{87,7 / 65,9\%} & \textbf{\color{acadnavy}+0,20\%} \\
+      \bottomrule
+    \end{tabular}%
+    }
+
+    \vspace{0.24cm}
+    \acadbox{\linewidth}{%
+      \centering\fontsize{7.8}{9.4}\selectfont
+      \textbf{\color{acadnavy}Độ trễ mô phỏng RTL (50 MHz, 144 MAC/clk):}\\[2pt]
+      $T_{\text{RTL}} = 22{,}27\text{ ms} + 36{,}01\text{ ms} = \mathbf{58{,}28\text{ ms}} \;\;(\mathbf{\color{acadburg}17{,}2\text{ FPS}})$%
+    }
+  \end{column}
+\end{columns}
+\end{frame}
+
+% =========================================================================
+% SLIDE 14: DEMO THỰC TẾ — ẢNH TĨNH & CAMERA MACBOOK
+% =========================================================================
+\setsec{IV. Kết quả \& Tiến độ}
+\begin{frame}{Demo thực tế mô hình INT8: Ảnh \& Camera MacBook}
+\vspace{0.08cm}
+\begin{columns}[T,totalwidth=\linewidth]
+  \begin{column}{0.48\linewidth}
+    \begin{tikzpicture}
+      \node[draw=acadnavy, line width=0.6pt, inner sep=1.5pt] {%
+        \includegraphics[width=6.30cm]{assets/demo_grid_2x2.jpg}%
+      };
+    \end{tikzpicture}\\[0.12cm]
+    \acaption{Hình 7}{Xử lý ảnh tĩnh (\texttt{demo\_image.py}, trọng số INT8 FPGA).}
+  \end{column}
+
+  \begin{column}{0.49\linewidth}
+    \begin{tikzpicture}
+      \node[draw=acadnavy, line width=0.6pt, inner sep=1.5pt] {%
+        \href{run:assets/demo_macbook_live.mp4}{\includegraphics[width=6.50cm]{assets/demo_video_poster.jpg}}%
+      };
+    \end{tikzpicture}\\[0.12cm]
+    \acaption{Hình 8}{Video demo trực tiếp Camera MacBook 1080p (nhấn khung để phát).}\\[0.20cm]
+
+    \resizebox{6.62cm}{!}{%
+    \renewcommand{\arraystretch}{1.22}%
+    \fontsize{7.5}{9.0}\selectfont%
+    \begin{tabular}{@{}ccc@{}}
+      \toprule
+      \textbf{Suy luận INT8} & \textbf{Camera MacBook} & \textbf{Nhận diện thực tế} \\
+      \midrule
+      \textbf{\color{acadburg}$\sim$8--11 ms} (Det+OCR) & \textbf{25--30 FPS} (1080p) & Biển 1 \& 2 dòng \\
+      \bottomrule
+    \end{tabular}%
+    }
+  \end{column}
+\end{columns}
+\end{frame}
+
+% =========================================================================
+% SLIDE 15: TIẾN ĐỘ HIỆN TẠI & KẾ HOẠCH HOÀN THIỆN
+% =========================================================================
+\setsec{IV. Kết quả \& Tiến độ}
+\begin{frame}{Tiến độ hiện tại \& Kế hoạch tiếp theo}
+\vspace{0.08cm}
+\noindent{\centering\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}
+  \node[pipeblk, minimum width=3.45cm] (m1) at (1.75, 0) {\bt{M1. Phần cứng FPGA}\nodepart{two}Hoàn thành (\texttt{0x5B08})};
+  \node[pipeblk, minimum width=3.45cm] (m2) at (5.75, 0) {\bt{M2. 2 Mô hình AI}\nodepart{two}Hoàn thành (0 B sai lệch)};
+  \node[pipeblk, minimum width=3.45cm] (m3) at (9.75, 0) {\bt{M3. Demo MacBook}\nodepart{two}Hoàn thành (Ảnh + 1080p)};
+  \node[pipeblkhi, minimum width=3.65cm] (m4) at (13.85, 0) {\bth{M4. Firmware FPGA}\nodepart{two}\textbf{\color{acadburg}Đang hoàn thiện}};
+  \draw[wire] (m1) -- (m2);
+  \draw[wire] (m2) -- (m3);
+  \draw[wire] (m3) -- (m4);
+\end{tikzpicture}%
+}\par}
+
+\vspace{0.20cm}
+\begin{columns}[T,totalwidth=\linewidth]
+  \begin{column}{0.485\linewidth}
+    \acadbox{\linewidth}{%
+      {\fontsize{8.4}{9.6}\selectfont\bfseries\color{acadnavy}1. Hạng mục đã hoàn thành}\\[0.10cm]
+      \begin{itemize}
+        \setlength{\itemsep}{4pt}
+        \fontsize{7.8}{9.2}\selectfont
+        \item Kiến trúc FPGA (\texttt{0x5B08}, 0 lỗi timing)
+        \item Hai mô hình AI INT8 (\texttt{222,4 KB}, 0 B lệch)
+        \item Lõi biên dịch \texttt{py2bin.py} (Python $\to$ RV32IM)
+        \item Demo xử lý ảnh \& Camera MacBook 1080p
+      \end{itemize}
+    }
+  \end{column}
+
+  \begin{column}{0.485\linewidth}
+    \acadbox[acadburgbg]{\linewidth}{%
+      {\fontsize{8.4}{9.6}\selectfont\bfseries\color{acadburg}2. Kế hoạch giai đoạn tiếp theo}\\[0.10cm]
+      \begin{itemize}
+        \setlength{\itemsep}{4pt}
+        \fontsize{7.8}{9.2}\selectfont
+        \item Hoàn thiện firmware \texttt{lpr\_ae350\_app.py}
+        \item Tích hợp luồng OV5640 $\to$ CNN $\to$ HDMI
+        \item Đo FPS thực địa \& báo cáo cuối kỳ
+      \end{itemize}
+    }
+  \end{column}
+\end{columns}
+
+\vspace{0.28cm}
+\begin{center}
+  {\color{acadrule}\rule{0.70\linewidth}{0.5pt}}\\[0.12cm]
+  {\fontsize{10.2}{11.5}\selectfont\bfseries\color{acadnavy}Trân trọng cảm ơn Quý Thầy/Cô và các bạn đã lắng nghe!}\\[0.04cm]
+  {\fontsize{8.0}{9.2}\selectfont\color{acadgray}Hỏi đáp \& Góp ý (Q\&A)}
+\end{center}
+\end{frame}
+
+\end{document}

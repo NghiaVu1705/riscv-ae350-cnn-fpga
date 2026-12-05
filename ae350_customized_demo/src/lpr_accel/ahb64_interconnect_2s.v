@@ -2,8 +2,9 @@
 // Module  : ahb64_interconnect_2s
 // Function: 1-Master to 2-Slave 64-bit AHB-Lite Decoder & Response Mux
 //           Sits cleanly between RiscV_AE350_SOC_Top (DDR_* AHB master) and:
-//             - Slave 0 (0x0000_0000 - 0x3FFF_FFFF): DDR3 Memory Controller
-//             - Slave 1 (0x4000_0000 - 0x7FFF_FFFF): LPR CNN Accelerator
+//             - Slave 0 (0x0000_0000 - 0x00FF_FFFF): DDR3 Memory Controller (16 MB)
+//             - Slave 1 (0x0100_0000 - 0x010A_00FF): LPR CNN Accelerator + Video/HDMI OSD
+//             (Note: GW5AST-138B AE350 masks DDR_HADDR[30], so S1 is decoded on bit 24!)
 // Target  : Gowin GW5AST-138B @ 100 MHz (single clock domain DDR_HCLK)
 // =============================================================================
 `timescale 1ns/1ps
@@ -38,8 +39,8 @@ module ahb64_interconnect_2s (
     input  wire        S1_HRESP
 );
 
-    // Address-phase slave selection (bit 30 selects 0x4000_0000 region)
-    wire addr_sel_s1 = M_HADDR[30];
+    // Address-phase slave selection (bit 24 selects 0x0100_0000 CNN+Video MMIO region)
+    wire addr_sel_s1 = M_HADDR[24];
     wire trans_valid = M_HTRANS[1];
 
     assign S0_HSEL      = (~addr_sel_s1) & trans_valid;

@@ -21,7 +21,11 @@ trap 'rm -f "$TCL_FILE"' EXIT
 cat > "$TCL_FILE" <<EOF
 open_project "$SCRIPT_DIR/ae350_customized_demo.gprj"
 set_option -use_mspi_as_gpio 1
+set_option -use_sspi_as_gpio 1
+set_option -use_cpu_as_gpio 1
 set_option -timing_driven 1
+set_option -place_option 1
+set_option -route_option 2
 run syn
 run pnr
 exit

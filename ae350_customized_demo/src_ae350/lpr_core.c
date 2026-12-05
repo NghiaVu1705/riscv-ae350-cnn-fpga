@@ -33,6 +33,58 @@ void lpr_rgb565_to_gray(const uint16_t *src, uint8_t *dst, int w, int h)
     }
 }
 
+/* Expand full-range RGB565 and use the same luma weights as the video RTL. */
+static uint8_t hd_gray565(uint16_t p)
+{
+    unsigned r = p >> 11, g = (p >> 5) & 63u, b = p & 31u;
+    r = (r << 3) | (r >> 2);
+    g = (g << 2) | (g >> 4);
+    b = (b << 3) | (b >> 2);
+    return (uint8_t)((r + 2u*g + b) >> 2);
+}
+
+void lpr_hd_detector_input(const volatile uint16_t *rgb565, int8_t *dst, int center)
+{
+    int pitch = center ? 4 : 8;
+    if (center) rgb565 += 180 * 1280 + 320;
+    for (int y = 0; y < 128; ++y) {
+        int sy = 3 * ((y * 240) / 128);
+        const volatile uint16_t *row = rgb565 + 1280 * (center ? sy / 2 : sy);
+        for (int x = 0; x < 160; ++x) {
+            unsigned a = hd_gray565(row[pitch*x]);
+            unsigned b = hd_gray565(row[pitch*x + pitch/2]);
+            *dst++ = (int8_t)(((a + b) >> 1) ^ 0x80u);
+        }
+    }
+}
+
+void lpr_hd_map_center_dets(lpr_det_t *dets, int n_det)
+{
+    /* Inputs are clamped to 320x240 by the decoder. The global box then
+       lies within the central 160x120 rectangle on the shared OSD grid. */
+    for (int i = 0; i < n_det; i++) {
+        dets[i].x0 = 80 + dets[i].x0 / 2;
+        dets[i].y0 = 60 + dets[i].y0 / 2;
+        dets[i].x1 = 80 + (dets[i].x1 + 1) / 2;
+        dets[i].y1 = 60 + (dets[i].y1 + 1) / 2;
+    }
+}
+
+void lpr_hd_crop_160x48(const volatile uint16_t *rgb565, int x0, int y0,
+                        int x1, int y1, int8_t *dst)
+{
+    /* Detector boxes are clamped on the 320x240 grid. */
+    int width = 4 * (x1 - x0), height = 3 * (y1 - y0);
+    for (int y = 0; y < 48; ++y) {
+        int sy = 3*y0 + (y * height) / 48;
+        const volatile uint16_t *row = rgb565 + 1280 * sy + 4*x0;
+        for (int x = 0; x < 160; ++x) {
+            uint8_t gray = hd_gray565(row[(x * width) / 160]);
+            *dst++ = (int8_t)(gray ^ 0x80u);
+        }
+    }
+}
+
 void lpr_resize_320x240_to_160x128_int8(const uint8_t *src, int8_t *dst)
 {
     for (int dy = 0; dy < 128; dy++) {

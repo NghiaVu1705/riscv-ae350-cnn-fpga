@@ -31,9 +31,9 @@ module lpr_cam_async_fifo #(
     reg  [ADDR_W:0] rd_gray_s1, rd_gray_s2;
     reg  [ADDR_W:0] wr_gray_s1, wr_gray_s2;
 
+    assign wr_full = (wr_gray == {~rd_gray_s2[ADDR_W:ADDR_W-1], rd_gray_s2[ADDR_W-2:0]});
     wire [ADDR_W:0] wr_bin_next  = wr_bin + {{ADDR_W{1'b0}}, (wr_en & ~wr_full)};
     wire [ADDR_W:0] wr_gray_next = (wr_bin_next >> 1) ^ wr_bin_next;
-    assign wr_full = (wr_gray_next == {~rd_gray_s2[ADDR_W:ADDR_W-1], rd_gray_s2[ADDR_W-2:0]});
 
     always @(posedge wr_clk or negedge wr_rst_n) begin
         if (!wr_rst_n) begin
@@ -95,6 +95,13 @@ module lpr_cam_capture (
     output wire        i2c_err_o,
     output reg         cam_active_o,
     output reg  [7:0]  frame_cnt_o,
+
+    // Full 1280x720 RGB565 native HD pixel stream (cmos_pclk domain -> DDR3 VFB)
+    output wire        hd_rst_n_o,
+    output wire        hd_vsync_o,
+    output reg         hd_frame_bad_o,
+    output reg         hd_pix_vld_o,
+    output reg  [15:0] hd_pix_data_o,
 
     // Physical OV5640 PMOD1+PMOD2 pins
     inout  wire        cmos_scl,
@@ -247,8 +254,11 @@ module lpr_cam_capture (
         end
     end
     wire pclk_rst_n = pclk_rst_s2;
+    assign hd_rst_n_o = pclk_rst_n;
 
     reg        vs_d1, href_d1;
+    assign hd_vsync_o = vs_d1;
+    reg        hd_line_bad;
     reg        byte_phase;
     reg [7:0]  byte_hi;
     reg [10:0] x_cam;
@@ -275,12 +285,17 @@ module lpr_cam_capture (
             y_fb              <= 8'd0;
             y_mod3            <= 2'd0;
             frame_toggle_pclk <= 1'b0;
+            hd_line_bad       <= 1'b0;
+            hd_frame_bad_o    <= 1'b1;
             fifo_wr_en        <= 1'b0;
             fifo_wr_data      <= 25'd0;
+            hd_pix_vld_o      <= 1'b0;
+            hd_pix_data_o     <= 16'd0;
         end else begin
-            vs_d1      <= cmos_vsync;
-            href_d1    <= cmos_href;
-            fifo_wr_en <= 1'b0;
+            vs_d1        <= cmos_vsync;
+            href_d1      <= cmos_href;
+            fifo_wr_en   <= 1'b0;
+            hd_pix_vld_o <= 1'b0;
 
             if (cmos_vsync && !vs_d1) begin
                 // Rising edge of VSYNC: start of new frame
@@ -289,6 +304,9 @@ module lpr_cam_capture (
                 y_mod3            <= 2'd0;
                 byte_phase        <= 1'b0;
                 frame_toggle_pclk <= ~frame_toggle_pclk;
+                hd_frame_bad_o    <= hd_line_bad || href_d1 ||
+                                     (y_fb != 8'd240) || (y_mod3 != 2'd0);
+                hd_line_bad       <= 1'b0;
             end else if (!cmos_vsync) begin
                 if (cmos_href) begin
                     if (!byte_phase) begin
@@ -296,15 +314,24 @@ module lpr_cam_capture (
                         byte_phase <= 1'b1;
                     end else begin
                         byte_phase <= 1'b0;
+                        // Full 1280x720 RGB565 HD stream -> DDR3 triple framebuffer
+                        if ((x_cam < 11'd1280) && (y_fb < 8'd240)) begin
+                            hd_pix_vld_o  <= 1'b1;
+                            hd_pix_data_o <= {byte_hi, cmos_db};
+                        end
+                        // Decimated 320x240 stream -> AI BSRAM framebuffer
                         if ((x_cam[1:0] == 2'd0) && (y_mod3 == 2'd0) &&
                             (x_cam[10:2] < 9'd320) && (y_fb < 8'd240)) begin
                             fifo_wr_en   <= 1'b1;
                             fifo_wr_data <= {fb_wr_addr_cur, rgb332_cur};
                         end
-                        x_cam <= x_cam + 11'd1;
+                        if (x_cam < 11'd1281)
+                            x_cam <= x_cam + 11'd1;
                     end
                 end else if (href_d1) begin
                     // Falling edge of HREF: end of line
+                    if (x_cam != 11'd1280 || byte_phase || y_fb == 8'd240)
+                        hd_line_bad <= 1'b1;
                     x_cam      <= 11'd0;
                     byte_phase <= 1'b0;
                     if (y_mod3 == 2'd2) begin
