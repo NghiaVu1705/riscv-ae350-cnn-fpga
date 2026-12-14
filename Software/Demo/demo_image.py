@@ -53,6 +53,8 @@ def _discover_samples() -> List[Dict[str, str]]:
     """Collect a curated list of built-in demo images from Data/."""
     samples: List[Dict[str, str]] = []
     test_cam_dir = PROJECT_ROOT / "Data" / "Aug" / "plate" / "test_cam" / "images"
+    if not test_cam_dir.exists():
+        test_cam_dir = PROJECT_ROOT / "Data" / "Samples" / "test_cam" / "images"
     preferred = [
         ("clean_00000.jpg", "Test Clean #1 (1 dòng)"),
         ("clean_00065.jpg", "Test Clean #2 (2 dòng)"),

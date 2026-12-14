@@ -1,17 +1,17 @@
-# AE350 LED Blink (bare-metal)
+# AE350 Bare-Metal C Firmware (`lpr_firmware` & `led_blink`)
 
-Firmware tối thiểu cho **Gowin RiscV_AE350_SOC** trên board **Tang Mega 138K Pro**, đi kèm design FPGA `ae350_customized_demo`.
+Firmware C bare-metal đối chứng bit-exact cho **Gowin RiscV_AE350_SOC** trên board **Tang Mega 138K Pro**, song hành cùng bản Firmware Python→RV32IM (`Compilation_Tools/lpr_ae350_app.py`).
 
-> 📖 **Hướng dẫn đầy đủ (build FPGA + firmware + nạp + chẩn đoán lỗi): xem [../HUONG_DAN_AE350.md](../HUONG_DAN_AE350.md)** — quy trình đã xác minh chạy thành công.
+> 📖 **Hướng dẫn đầy đủ (build FPGA + 3 phân vùng SPI Flash + chẩn đoán lỗi): xem [../HUONG_DAN_AE350.md](../HUONG_DAN_AE350.md)**.
 
-## Output sau khi build
+## Output sau khi build (`make both`)
 
-| File | Dùng để |
-|------|---------|
-| `build/led_blink.elf` | Debug / disasm |
-| `build/led_blink.bin` | **Nạp SPI Flash @ 0x600000** (khuyên dùng) |
-| `build/led_blink.hex` | Intel HEX (nếu Programmer yêu cầu) |
-| `build/led_blink.map` | Memory map sau link |
+| File | Kích thước | Dùng để |
+|------|-----------:|---------|
+| `build/lpr_firmware.bin` | `7.496 B` | **Firmware LPR đầy đủ** (Standalone Native 720p HD Snapshot → CNN 16×9 PE → HDMI OSD + HIL UART2 + Log ASCII `115200 8N1`) — nạp Flash `@ 0x600000` *(bản build sẵn: `../release/lpr_firmware_c.bin`)* |
+| `build/led_blink.bin` | `260 B` | Firmware tối thiểu nháy LED kiểm tra nhanh board — nạp Flash `@ 0x600000` *(bản build sẵn: `../release/led_blink.bin`)* |
+| `build/*.elf`, `*.hex`, `*.map` | — | Debug / disasm / kiểm tra `.text` tại `0x80000000` |
+| `build/host_verify` | — | Kiểm chứng C bit-exact 100% với Golden Model (`make host-test`: `400/400 B` & `3.840/3.840 B`, đọc `'47A54453'`) |
 
 ## Memory map (theo MUG1029, Table 3-1)
 
@@ -24,12 +24,13 @@ Firmware tối thiểu cho **Gowin RiscV_AE350_SOC** trên board **Tang Mega 138
 ## Build trên macOS
 
 ```bash
-cd src_ae350
+cd ae350_customized_demo/src_ae350
 # Cần: riscv64-elf-gcc (Homebrew) hoặc riscv-none-elf-gcc (xPack)
-make clean && make
+make clean && make both
+make host-test     # Kiểm chứng bit-exact 100% trên máy host với Data/Models/
 ```
 
-Kiểm tra `build/led_blink.map`: `.text` phải bắt đầu tại `0x80000000`.
+Kiểm tra `build/lpr_firmware.map`: `.text` bắt đầu tại `0x80000000`.
 
 ## Nạp bằng Gowin Programmer
 
@@ -87,10 +88,13 @@ Kiểm tra `build/led_blink.map`: `.text` phải bắt đầu tại `0x80000000`
 
 ```
 src_ae350/
-  ae350.h      # Memory map + GPIO
-  start.S      # Reset / bật ILM,DLM / BSS / data copy / stack
-  main.c       # LED blink
-  link.ld      # XIP + DLM
+  ae350.h        # Memory map AE350 + UART2 (P15/N16) + GPIO + CNN Accel + Video/HDMI MMIO
+  start.S        # Reset / bật I-cache, ILM, DLM / BSS / data copy / stack
+  lpr_luts.h     # Bảng tra nguyên LUT Sigmoid/Exp & bảng chữ cái 31 ký tự biển số VN
+  lpr_core.h/.c  # Tiền xử lý nguyên, HD RGB565 crop/downsample, NMS, CTC decode & CPU ref
+  lpr_main.c     # Firmware LPR hoàn chỉnh (Standalone Flash@0x700000 + HIL CRC16 + UART2 Log)
+  main.c         # Demo tối giản nháy LED
+  host_verify.c  # Kiểm chứng bit-exact 100% trên PC với Data/Models/
+  link.ld        # XIP Flash (0x80000000) + DLM (0xA0200000)
   Makefile
-  build/       # .elf .bin .hex .map
 ```

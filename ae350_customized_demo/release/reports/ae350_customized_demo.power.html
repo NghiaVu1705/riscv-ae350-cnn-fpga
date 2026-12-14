@@ -1,0 +1,805 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//ENhttp://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html>
+<head>
+<title>Power Analysis Report</title>
+<style type="text/css">
+body { font-family: Verdana, Arial, sans-serif; font-size: 12px; }
+div#main_wrapper { width: 100%; }
+div#content { margin-left: 350px; margin-right: 30px; }
+div#catalog_wrapper {position: fixed; top: 30px; width: 350px; float: left; }
+div#catalog ul { list-style-type: none; }
+div#catalog li { text-align: left; list-style-type:circle; color: #0084ff; margin-top: 3px; margin-bottom: 3px; }
+div#catalog a { display:inline-block; text-decoration: none; color: #0084ff; font-weight: bold; padding: 3px; }
+div#catalog a:visited { color: #0084ff; }
+div#catalog a:hover { color: #fff; background: #0084ff; }
+hr { margin-top: 30px; margin-bottom: 30px; }
+h1, h3 { text-align: center; }
+h1 {margin-top: 50px; }
+table, th, td {white-space:pre;  border: 1px solid #aaa; }
+table { border-collapse:collapse; margin-top: 10px; margin-bottom: 20px; width: 100%; }
+th, td { padding: 5px 5px 5px 5px; }
+th { color: #fff; font-weight: bold; background-color: #0084ff; }
+table.summary_table td.label { width: 24%; min-width: 200px; background-color: #dee8f4; }
+table.thermal_table td.label { width: 24%; min-width: 200px; background-color: #dee8f4; }
+table.Configure_table td.label { width: 24%; min-width: 200px; background-color: #dee8f4; }
+table.detail_table th.label {  min-width: 8%; width: 8%; }
+</style>
+</head>
+<body>
+<div id="main_wrapper">
+<div id="catalog_wrapper">
+<div id="catalog">
+<ul>
+<li><a href="#Message" style=" font-size: 16px;">Power Messages</a>
+<ul>
+<li><a href="#Configure_Info" style=" font-size: 14px;">Configure Information</a></li>
+</ul>
+</li>
+<li><a href="#Summary" style=" font-size: 16px;">Power Summary</a>
+<ul>
+<li><a href="#Power_Info" style=" font-size: 14px;">Power Information</a></li>
+<li><a href="#Thermal_Info" style=" font-size: 14px;">Thermal Information</a></li>
+<li><a href="#Supply_Summary" style=" font-size: 14px;">Supply Information</a></li>
+</ul>
+</li>
+<li><a href="#Detail" style=" font-size: 16px;">Power Details</a>
+<ul>
+<li><a href="#By_Block_Type" style=" font-size: 14px;">Power By Block Type</a></li>
+<li><a href="#By_Hierarchy" style=" font-size: 14px;">Power By Hierarchy</a></li>
+<li><a href="#By_Clock_Domain" style=" font-size: 14px;">Power By Clock Domain</a></li>
+</ul>
+</li>
+</ul>
+</div><!-- catalog -->
+</div><!-- catalog_wrapper -->
+<div id="content">
+<h1><a name="Message">Power Messages</a></h1>
+<table class="summary_table">
+<tr>
+<td class="label">Report Title</td>
+<td>Power Analysis Report</td>
+</tr>
+<tr>
+<td class="label">Design File</td>
+<td>/private/tmp/lpr_native_reset_route.XiEZcR/impl/gwsynthesis/ae350_customized_demo.vg</td>
+</tr>
+<tr>
+<td class="label">Physical Constraints File</td>
+<td>/private/tmp/lpr_native_reset_route.XiEZcR/src/ae350_customized_demo.cst</td>
+</tr>
+<tr>
+<td class="label">Timing Constraints File</td>
+<td>/private/tmp/lpr_native_reset_route.XiEZcR/src/ae350_customized_demo.sdc</td>
+</tr>
+<tr>
+<td class="label">Tool Version</td>
+<td>V1.9.12.03</td>
+</tr>
+<tr>
+<td class="label">Part Number</td>
+<td>GW5AST-LV138FPG676AC1/I0</td>
+</tr>
+<tr>
+<td class="label">Device</td>
+<td>GW5AST-138</td>
+</tr>
+<tr>
+<td class="label">Device Version</td>
+<td>B</td>
+</tr>
+<tr>
+<td class="label">Created Time</td>
+<td>Fri Dec  4 20:39:34 2026
+</td>
+</tr>
+<tr>
+<td class="label">Legal Announcement</td>
+<td>Copyright (C)2014-2026 Gowin Semiconductor Corporation. All rights reserved.</td>
+</tr>
+</table>
+<h2><a name="Configure_Info">Configure Information:</a></h2>
+<table class="summary_table">
+<tr>
+<td class="label">Grade</td>
+<td>Commercial</td>
+</tr>
+<tr>
+<td class="label">Process</td>
+<td>Typical</td>
+</tr>
+<tr>
+<td class="label">Ambient Temperature</td>
+<td>25.000
+</tr>
+<tr>
+<td class="label">Use Custom Theta JA</td>
+<td>false</td>
+</tr>
+<tr>
+<td class="label">Heat Sink</td>
+<td>None</td>
+</tr>
+<tr>
+<td class="label">Air Flow</td>
+<td>LFM_0</td>
+</tr>
+<tr>
+<td class="label">Use Custom Theta SA</td>
+<td>false</td>
+</tr>
+<tr>
+<td class="label">Board Thermal Model</td>
+<td>None</td>
+</tr>
+<tr>
+<td class="label">Use Custom Theta JB</td>
+<td>false</td>
+</tr>
+<tr>
+<td class="label">Related Vcd File</td>
+<td></td>
+</tr>
+<tr>
+<td class="label">Related Saif File</td>
+<td></td>
+</tr>
+<tr>
+<td class="label">Filter Glitches</td>
+<td>false</td>
+</tr>
+<tr>
+<td class="label">Default IO Toggle Rate</td>
+<td>0.125</td>
+</tr>
+<tr>
+<td class="label">Default Remain Toggle Rate</td>
+<td>0.125</td>
+</tr>
+</table>
+<h1><a name="Summary">Power Summary</a></h1>
+<h2><a name="Power_Info">Power Information:</a></h2>
+<table class="summary_table">
+<tr>
+<td class="label">Total Power (mW)</td>
+<td>801.705</td>
+</tr>
+<tr>
+<td class="label">Quiescent Power (mW)</td>
+<td>97.396</td>
+</tr>
+<tr>
+<td class="label">Dynamic Power (mW)</td>
+<td>704.309</td>
+</tr>
+</table>
+<h2><a name="Thermal_Info">Thermal Information:</a></h2>
+<table class="summary_table">
+<tr>
+<td class="label">Junction Temperature</td>
+<td>34.798</td>
+</tr>
+<tr>
+<td class="label">Theta JA</td>
+<td>12.222</td>
+</tr>
+<tr>
+<td class="label">Max Allowed Ambient Temperature</td>
+<td>75.202</td>
+</tr>
+</table>
+<h2><a name="Supply_Summary">Supply Information:</a></h2>
+<table class="summary_table">
+<tr>
+<th class="label">Voltage Source</th>
+<th class="label">Voltage</th>
+<th class="label">Dynamic Current(mA)</th>
+<th class="label">Quiescent Current(mA)</th>
+<th class="label">Power(mW)</th>
+</tr>
+<tr>
+<td>VCC</td>
+<td>0.900</td>
+<td>729.555</td>
+<td>79.981</td>
+<td>728.582</td>
+</tr>
+<tr>
+<td>VCCX</td>
+<td>1.800</td>
+<td>8.177</td>
+<td>7.200</td>
+<td>27.678</td>
+</tr>
+<tr>
+<td>VCCIO15</td>
+<td>1.500</td>
+<td>6.610</td>
+<td>1.657</td>
+<td>12.401</td>
+</tr>
+<tr>
+<td>VCCIO33</td>
+<td>3.300</td>
+<td>6.993</td>
+<td>1.275</td>
+<td>27.285</td>
+</tr>
+<tr>
+<td>VCCLDO</td>
+<td>1.200</td>
+<td>0.000</td>
+<td>4.800</td>
+<td>5.760</td>
+</tr>
+</table>
+<h1><a name="Detail">Power Details</a></h1>
+<h2><a name="By_Block_Type">Power By Block Type:</a></h2>
+<table class="detail_table">
+<tr>
+<th class="label">Block Type</th>
+<th class="label">Total Power(mW)</th>
+<th class="label">Static Power(mW)</th>
+<th class="label">Average Toggle Rate(millions of transitions/sec)</th>
+</tr>
+<tr>
+<td>Logic</td>
+<td>10.937</td>
+<td>NA</td>
+<td>8.564</td>
+</tr>
+<tr>
+<td>IO</td>
+<td>73.747
+<td>17.686
+<td>44.250
+</tr>
+<tr>
+<td>BSRAM</td>
+<td>500.607
+<td>NA</td>
+<td>NA</td>
+</tr>
+<tr>
+<td>PLL</td>
+<td>34.504
+<td>NA</td>
+<td>NA</td>
+</tr>
+<tr>
+<td>DDRDLL</td>
+<td>33.178
+<td>NA</td>
+<td>NA</td>
+</tr>
+<tr>
+<td>DQS</td>
+<td>166.536
+<td>NA</td>
+<td>NA</td>
+</tr>
+<tr>
+<td>DSP</td>
+<td>68.962
+<td>NA</td>
+<td>4.994
+</tr>
+</table>
+<h2><a name="By_Hierarchy">Power By Hierarchy:</a></h2>
+<table class="detail_table">
+<tr>
+<th class="label">Hierarchy Entity</th>
+<th class="label">Total Power(mW)</th>
+<th class="label">Block Dynamic Power(mW)</th>
+</tr>
+<tr>
+<td>ae350_customized_demo</td>
+<td>814.725</td>
+<td>814.725(814.724)</td>
+<tr>
+<td>ae350_customized_demo/u_Gowin_PLL_AE350/</td>
+<td>11.589</td>
+<td>11.589(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_Gowin_PLL_DDR3/</td>
+<td>9.648</td>
+<td>9.648(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/</td>
+<td>0.949</td>
+<td>0.949(0.949)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/</td>
+<td>0.949</td>
+<td>0.949(0.949)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/</td>
+<td>0.949</td>
+<td>0.949(0.949)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/</td>
+<td>0.949</td>
+<td>0.949(0.949)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_ahbif_ctrl/</td>
+<td>0.039</td>
+<td>0.039(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_arbiter/</td>
+<td>0.003</td>
+<td>0.003(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_ctrl/</td>
+<td>0.062</td>
+<td>0.062(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_fifo/</td>
+<td>0.830</td>
+<td>0.830(0.830)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_fifo/rxf_clr_ack_sync/</td>
+<td>0.000</td>
+<td>0.000(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_fifo/rxf_clr_sync/</td>
+<td>0.000</td>
+<td>0.000(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_fifo/u_spi_rxfifo/</td>
+<td>0.814</td>
+<td>0.814(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_fifo/u_spi_txfifo/</td>
+<td>0.015</td>
+<td>0.015(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_spiif/</td>
+<td>0.013</td>
+<td>0.013(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_spiif/master_gclk_1/</td>
+<td>0.000</td>
+<td>0.000(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_sync/</td>
+<td>0.002</td>
+<td>0.002(0.002)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_sync/arb_addr_latched_sync/</td>
+<td>0.001</td>
+<td>0.001(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_sync/arb_busy_sync/</td>
+<td>0.000</td>
+<td>0.000(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_sync/arb_mem_req_sync/</td>
+<td>0.000</td>
+<td>0.000(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_sync/arb_req_sync/</td>
+<td>0.000</td>
+<td>0.000(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/u_riscv_ae350_flash_top/u_gwspiflash/u_spi_sync/arb_trans_end_sync/</td>
+<td>0.001</td>
+<td>0.001(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_ahb_ic/</td>
+<td>0.061</td>
+<td>0.061(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/</td>
+<td>446.134</td>
+<td>446.134(446.134)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/</td>
+<td>446.134</td>
+<td>446.134(445.929)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/</td>
+<td>375.838</td>
+<td>375.838(375.838)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/</td>
+<td>375.838</td>
+<td>375.838(375.838)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/</td>
+<td>287.547</td>
+<td>287.547(254.177)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/ddr_sync/</td>
+<td>0.015</td>
+<td>0.015(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_init/</td>
+<td>0.445</td>
+<td>0.445(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/</td>
+<td>253.144</td>
+<td>253.144(253.135)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/data_lane_gen[0].u_ddr_phy_data_lane/</td>
+<td>63.257</td>
+<td>63.257(63.177)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/data_lane_gen[0].u_ddr_phy_data_lane/u_ddr_phy_data_io/</td>
+<td>41.663</td>
+<td>41.663(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/data_lane_gen[0].u_ddr_phy_data_lane/u_in_fifo/</td>
+<td>21.514</td>
+<td>21.514(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/data_lane_gen[1].u_ddr_phy_data_lane/</td>
+<td>63.254</td>
+<td>63.254(63.174)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/data_lane_gen[1].u_ddr_phy_data_lane/u_ddr_phy_data_io/</td>
+<td>41.660</td>
+<td>41.660(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/data_lane_gen[1].u_ddr_phy_data_lane/u_in_fifo/</td>
+<td>21.514</td>
+<td>21.514(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/data_lane_gen[2].u_ddr_phy_data_lane/</td>
+<td>63.254</td>
+<td>63.254(63.174)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/data_lane_gen[2].u_ddr_phy_data_lane/u_ddr_phy_data_io/</td>
+<td>41.660</td>
+<td>41.660(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/data_lane_gen[2].u_ddr_phy_data_lane/u_in_fifo/</td>
+<td>21.514</td>
+<td>21.514(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/data_lane_gen[3].u_ddr_phy_data_lane/</td>
+<td>63.254</td>
+<td>63.254(63.174)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/data_lane_gen[3].u_ddr_phy_data_lane/u_ddr_phy_data_io/</td>
+<td>41.660</td>
+<td>41.660(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/data_lane_gen[3].u_ddr_phy_data_lane/u_in_fifo/</td>
+<td>21.514</td>
+<td>21.514(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/fifo_ctrl_gen[0].fifo_ctrl/</td>
+<td>0.014</td>
+<td>0.014(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/fifo_ctrl_gen[1].fifo_ctrl/</td>
+<td>0.014</td>
+<td>0.014(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/fifo_ctrl_gen[2].fifo_ctrl/</td>
+<td>0.014</td>
+<td>0.014(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/fifo_ctrl_gen[3].fifo_ctrl/</td>
+<td>0.014</td>
+<td>0.014(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/u_ddr_phy_cmd_lane/</td>
+<td>0.059</td>
+<td>0.059(0.036)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/u_ddr_phy_cmd_lane/u_ddr_phy_cmd_io/</td>
+<td>0.036</td>
+<td>0.036(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_ddr_phy_wds/u_ddr_phy_reset_gen/</td>
+<td>0.000</td>
+<td>0.000(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_eye_calib/</td>
+<td>0.183</td>
+<td>0.183(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_eye_calib_rmove_mod/</td>
+<td>0.086</td>
+<td>0.086(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_ddr_phy_top/u_init_rmove_mod/</td>
+<td>0.303</td>
+<td>0.303(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_gwmc_top/</td>
+<td>88.292</td>
+<td>88.292(88.155)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_gwmc_top/gw_cmd0/</td>
+<td>0.190</td>
+<td>0.190(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_gwmc_top/gw_wr_data0/</td>
+<td>87.799</td>
+<td>87.799(87.639)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_gwmc_top/gw_wr_data0/wr_fifo/</td>
+<td>87.639</td>
+<td>87.639(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_gwmc_top/gwmc_bank_ctrl/</td>
+<td>0.129</td>
+<td>0.129(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_gwmc_top/gwmc_rank_ctrl/</td>
+<td>0.025</td>
+<td>0.025(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/u_gwmc_top/gwmc_timing_ctrl/</td>
+<td>0.012</td>
+<td>0.012(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_ddr3_memory_and_ahb_bus/</td>
+<td>70.090</td>
+<td>70.090(69.999)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_ddr3_memory_and_ahb_bus/u_fifo_rd/</td>
+<td>16.157</td>
+<td>16.157(16.157)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_ddr3_memory_and_ahb_bus/u_fifo_rd/fifo_inst/</td>
+<td>16.157</td>
+<td>16.157(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_ddr3_memory_and_ahb_bus/u_fifo_wr/</td>
+<td>32.304</td>
+<td>32.304(32.304)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_ddr3_memory_and_ahb_bus/u_fifo_wr/fifo_inst/</td>
+<td>32.304</td>
+<td>32.304(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_ddr3_memory_and_ahb_bus/u_hwrite_buf/</td>
+<td>21.538</td>
+<td>21.538(21.538)</td>
+<tr>
+<td>ae350_customized_demo/u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_ddr3_memory_and_ahb_bus/u_hwrite_buf/fifo_inst/</td>
+<td>21.538</td>
+<td>21.538(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_key_debounce_ae350/</td>
+<td>0.030</td>
+<td>0.030(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_key_debounce_ddr3/</td>
+<td>0.030</td>
+<td>0.030(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/</td>
+<td>207.537</td>
+<td>207.537(207.521)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/u_cnn_core/</td>
+<td>169.259</td>
+<td>169.259(167.222)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/u_cnn_core/u_acc_ram/</td>
+<td>86.054</td>
+<td>86.054(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/u_cnn_core/u_line0/</td>
+<td>2.568</td>
+<td>2.568(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/u_cnn_core/u_line1/</td>
+<td>2.568</td>
+<td>2.568(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/u_cnn_core/u_line2/</td>
+<td>2.568</td>
+<td>2.568(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/u_cnn_core/u_pe_array/</td>
+<td>68.514</td>
+<td>68.514(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/u_cnn_core/u_pool_ram/</td>
+<td>2.568</td>
+<td>2.568(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/u_cnn_core/u_requant/</td>
+<td>2.383</td>
+<td>2.383(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/u_desc_ram/</td>
+<td>0.274</td>
+<td>0.274(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/u_ping_ram/</td>
+<td>6.341</td>
+<td>6.341(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/u_pong_ram/</td>
+<td>6.334</td>
+<td>6.334(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_cnn_accel/u_weight_ram/</td>
+<td>25.313</td>
+<td>25.313(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/</td>
+<td>138.745</td>
+<td>138.745(138.648)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_cam_cap/</td>
+<td>7.630</td>
+<td>7.630(7.506)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_cam_cap/u_cam_fifo/</td>
+<td>7.292</td>
+<td>7.292(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_cam_cap/u_ov5640_cfg/</td>
+<td>0.213</td>
+<td>0.213(0.180)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_cam_cap/u_ov5640_cfg/i2c_master_top_m0/</td>
+<td>0.180</td>
+<td>0.180(0.057)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_cam_cap/u_ov5640_cfg/i2c_master_top_m0/byte_controller/</td>
+<td>0.057</td>
+<td>0.057(0.046)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_cam_cap/u_ov5640_cfg/i2c_master_top_m0/byte_controller/bit_controller/</td>
+<td>0.046</td>
+<td>0.046(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_ddr_vfb/</td>
+<td>39.463</td>
+<td>39.463(38.784)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_ddr_vfb/u_cam_wr_fifo/</td>
+<td>19.978</td>
+<td>19.978(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_ddr_vfb/u_vid_rd_fifo/</td>
+<td>18.806</td>
+<td>18.806(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_dvi_tx_0/</td>
+<td>0.199</td>
+<td>0.199(0.199)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_dvi_tx_0/rgb2dvi_inst/</td>
+<td>0.199</td>
+<td>0.199(0.199)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_dvi_tx_0/rgb2dvi_inst/TMDS8b10b_inst_b/</td>
+<td>0.067</td>
+<td>0.067(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_dvi_tx_0/rgb2dvi_inst/TMDS8b10b_inst_g/</td>
+<td>0.066</td>
+<td>0.066(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_dvi_tx_0/rgb2dvi_inst/TMDS8b10b_inst_r/</td>
+<td>0.066</td>
+<td>0.066(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_dvi_tx_1/</td>
+<td>0.199</td>
+<td>0.199(0.199)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_dvi_tx_1/rgb2dvi_inst/</td>
+<td>0.199</td>
+<td>0.199(0.199)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_dvi_tx_1/rgb2dvi_inst/TMDS8b10b_inst_b/</td>
+<td>0.067</td>
+<td>0.067(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_dvi_tx_1/rgb2dvi_inst/TMDS8b10b_inst_g/</td>
+<td>0.066</td>
+<td>0.066(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_dvi_tx_1/rgb2dvi_inst/TMDS8b10b_inst_r/</td>
+<td>0.066</td>
+<td>0.066(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_hdmi_osd/</td>
+<td>16.536</td>
+<td>16.536(15.500)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_hdmi_osd/u_sharpen/</td>
+<td>15.500</td>
+<td>15.500(15.236)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_hdmi_osd/u_sharpen/u_lb0/</td>
+<td>7.619</td>
+<td>7.619(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_hdmi_osd/u_sharpen/u_lb1/</td>
+<td>7.618</td>
+<td>7.618(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_tmds_cam_pll/</td>
+<td>13.267</td>
+<td>13.267(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_video_fb/</td>
+<td>61.353</td>
+<td>61.353(61.351)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_video_fb/u_bank_a/</td>
+<td>49.083</td>
+<td>49.083(0.000)</td>
+<tr>
+<td>ae350_customized_demo/u_lpr_video_hdmi/u_video_fb/u_bank_b/</td>
+<td>12.269</td>
+<td>12.269(0.000)</td>
+</table>
+<h2><a name="By_Clock_Domain">Power By Clock Domain:</a></h2>
+<table class="detail_table">
+<tr>
+<th class="label">Clock Domain</th>
+<th class="label">Clock Frequency(Mhz)</th>
+<th class="label">Total Dynamic Power(mW)</th>
+</tr>
+<tr>
+<td>ae350_ahb_clk</td>
+<td>50.000</td>
+<td>0.944</td>
+</tr>
+<tr>
+<td>ae350_ddr_clk</td>
+<td>50.000</td>
+<td>273.035</td>
+</tr>
+<tr>
+<td>ddr3_sysclk</td>
+<td>100.000</td>
+<td>230.899</td>
+</tr>
+<tr>
+<td>cmos_pclk</td>
+<td>85.034</td>
+<td>13.853</td>
+</tr>
+<tr>
+<td>clk50m</td>
+<td>50.000</td>
+<td>34.806</td>
+</tr>
+<tr>
+<td>hdmi_video_clk</td>
+<td>74.167</td>
+<td>61.475</td>
+</tr>
+<tr>
+<td>NO CLOCK DOMAIN</td>
+<td>0.000</td>
+<td>0.000</td>
+</tr>
+<tr>
+<td>ddr3_clkin</td>
+<td>50.000</td>
+<td>0.022</td>
+</tr>
+<tr>
+<td>flash_sysclk</td>
+<td>50.000</td>
+<td>0.009</td>
+</tr>
+<tr>
+<td>tmds_serial_clk</td>
+<td>370.833</td>
+<td>0.027</td>
+</tr>
+<tr>
+<td>ddr3_memory_clk</td>
+<td>400.000</td>
+<td>199.714</td>
+</tr>
+</table>
+</div><!-- content -->
+</div><!-- main_wrapper -->
+</body>
+</html>

@@ -11,11 +11,18 @@ blank.bin
 
 # Firmware build outputs
 build/
+Compilation_Tools/out/
 *.o
 *.elf
 *.bin
 *.hex
 *.map
+
+# Keep verified AI weights, RTL golden vectors & pre-built FPGA/FW release bundle
+!/Data/Models/**/*.bin
+!/Data/Models/**/*.hex
+!/ae350_customized_demo/release/**
+/ae350_customized_demo/release/*.fs
 
 # Python
 __pycache__/
@@ -23,5 +30,8 @@ __pycache__/
 .venv/
 venv/
 
-# Large datasets
-Data/
+# Large training datasets (keep exported Models & curated HIL/Demo samples)
+/Data/*
+!/Data/Models/
+!/Data/Samples/
+Software/Labeling/data/

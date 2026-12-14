@@ -550,6 +550,8 @@ def main() -> None:
     # 3. Test CRC16 on 320x240 image (76,800 B)
     import cv2
     te_dir = PROJECT_ROOT / "Data" / "Aug" / "plate" / "test_cam"
+    if not (te_dir / "clean.txt").exists():
+        te_dir = PROJECT_ROOT / "Data" / "Samples" / "test_cam"
     rel0 = (te_dir / "clean.txt").read_text().splitlines()[0].strip()
     img = cv2.imread(str(te_dir / rel0), cv2.IMREAD_GRAYSCALE)
     assert img is not None and img.shape == (240, 320)

@@ -69,7 +69,7 @@
 
 ### 🔬 Kiểm chứng Bit-Exact 3 chiều & Đóng Timing 100%
 - **Bit-Exact 100,00%** giữa `PyTorch INT8 Golden == Verilog RTL == C AE350`: **`400/400 B`** (`PlateNet-T+`) và **`3.840/3.840 B`** (`PlateOCR_CTC`) — **0 byte sai lệch** trên toàn bộ 13 lớp CNN.
-- **Post-PnR sạch hoàn toàn** (`GW5AST-138B`, CheckSum `0x5B08`): **`0 / 72.536` vi phạm setup** trên mọi miền xung, tiêu thụ chỉ **`801,6 mW` (`Tj = 34,8°C`)** không cần tản nhiệt.
+- **Post-PnR sạch hoàn toàn** (`GW5AST-138B`, CheckSum `0xA4C6`): **`0 / 72.812` vi phạm setup/hold** trên mọi miền xung, tiêu thụ chỉ **`801,7 mW` (`Tj = 34,8°C`)** không cần tản nhiệt.
 
 </td>
 </tr>
@@ -206,20 +206,21 @@ Chi tiết 5 vòng tối ưu xem tại [`docs/PPA_REPORT.md`](docs/PPA_REPORT.md
 
 ```bash
 make verify-all      # Kiểm chứng toàn bộ: RTL CNN + RTL Video/HDMI + C host + Python RV32IM + HIL
-make fpga            # Tổng hợp & PnR Bitstream FPGA .fs bằng Gowin EDA (gw_sh)
+make unpack-fpga     # Giải nén & kiểm tra SHA-256 Bitstream release (0xA4C6) sẵn sàng nạp board
+make fpga            # Tổng hợp & PnR lại Bitstream FPGA .fs từ RTL bằng Gowin EDA (gw_sh)
 make fw              # Biên dịch cả Firmware Python (py2bin.py) và Firmware C (riscv64-elf-gcc)
 make ai-export       # Xuất lại trọng số INT8 (lpr_weights.bin + rtl_hex/)
 ```
 
 ### 2. Nạp vào Flash SPI 16 MB bằng Gowin Programmer
 
-Hướng dẫn chi tiết xử lý lỗi kết nối xem tại [`ae350_customized_demo/HUONG_DAN_AE350.md`](ae350_customized_demo/HUONG_DAN_AE350.md).
+> **Sẵn sàng nạp ngay sau khi `git clone`:** Thư mục [`ae350_customized_demo/release/`](ae350_customized_demo/release/) và [`Data/Models/`](Data/Models/) đã đóng gói sẵn đủ 3 tệp nhị phân kèm `SHA256SUMS` — chỉ cần chạy `make unpack-fpga` (hoặc `python3 ae350_customized_demo/release/unpack_bitstream.py`) để bung file `.fs` trước khi nạp trên Windows/macOS/Linux. Hướng dẫn chi tiết xem tại [`ae350_customized_demo/HUONG_DAN_AE350.md`](ae350_customized_demo/HUONG_DAN_AE350.md).
 
 | Bước | Địa chỉ Flash | Operation trên Gowin Programmer | Tệp cần nạp | Kích thước | Vai trò |
 |:---:|---|---|---|---:|---|
-| **1** | **`0x000000`** | `exFlash Erase,Program Arora V` | `ae350_customized_demo/impl/pnr/ae350_customized_demo.fs` | `41 MB` *(~4,5 MB flash)* | Bitstream FPGA (AE350 + CNN + OV5640 + Dual-HDMI) |
-| **2** | **`0x600000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `Compilation_Tools/out/lpr_ae350_app.bin` *(hoặc `src_ae350/build/lpr_firmware.bin`)* | `33,7 KiB` *(hoặc `7,3 KiB`)* | Firmware RISC-V AE350 XIP (`0x8000_0000`) |
-| **3** | **`0x700000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `Data/Models/lpr_weights.bin` | `217,7 KB` | Ảnh trọng số kép `LPRW v1.0` cho chế độ **Standalone** |
+| **1** | **`0x000000`** | `exFlash Erase,Program Arora V` | `ae350_customized_demo/impl/pnr/ae350_customized_demo.fs` *(hoặc từ `release/`)* | `42,3 MB` *(~4,5 MB flash)* | Bitstream FPGA `0xA4C6` (AE350 + CNN + 720p60 DDR3 VFB + 3×3 Sharpen + Dual-HDMI) |
+| **2** | **`0x600000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `ae350_customized_demo/release/lpr_ae350_app.bin` *(hoặc `Compilation_Tools/out/lpr_ae350_app.bin` / `lpr_firmware_c.bin`)* | `33,7 KiB` *(hoặc `7,3 KiB`)* | Firmware RISC-V AE350 XIP (`0x8000_0000`) |
+| **3** | **`0x700000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `Data/Models/lpr_weights.bin` | `217,6 KiB` | Ảnh trọng số kép `LPRW v1.0` cho chế độ **Standalone** |
 
 ### 3. Kết nối Phần cứng trên Sipeed Tang Mega 138K Pro Dock
 
@@ -299,9 +300,13 @@ riscv-ae350-cnn-fpga/
 │   ├── FPGA_MMIO_SPEC.md             # Bảng thanh ghi MMIO 0x0100_0000 & giao thức UART2 CRC16
 │   ├── MODEL_FORMAT.md               # Định dạng nhị phân LPRW v1.0 & số học INT8 bit-exact
 │   └── PPA_REPORT.md                 # Báo cáo PPA Post-PnR, hiệu năng RTL & độ chính xác AI
+├── Data/
+│   ├── Models/                       # Trọng số LPRW INT8 (lpr_weights.bin), .pt & vector vàng RTL (.hex)
+│   └── Samples/test_cam/             # 24 ảnh kiểm thử 320×240 cho HIL, RV32IM sim & Demo Studio
 ├── ae350_customized_demo/            # Dự án Gowin FPGA + Verilog RTL + Testbench + Firmware C
 │   ├── ae350_customized_demo.gprj    # Project Gowin EDA (GW5AST-LV138FPG676AC1/I0)
 │   ├── build_fpga.sh                 # Script build headless Synthesis + PnR -> .fs
+│   ├── release/                      # Gói sản phẩm nhị phân nạp ngay (0xA4C6 .fs.gz, .bin, SHA256SUMS)
 │   ├── HUONG_DAN_AE350.md            # Hướng dẫn nạp Gowin Programmer & chẩn đoán board
 │   ├── src/
 │   │   ├── ae350_customized_demo.v   # Top SoC: AE350 + 3-Lane DDR3 + AHB Interconnect + CNN + Video HD
@@ -340,6 +345,7 @@ riscv-ae350-cnn-fpga/
 │   │   ├── models.py, train.py       # PlateNet-T+ & PlateOCR_CTC
 │   │   ├── export_int8.py            # fuse_bn + lượng tử INT8 + Golden Model + xuất LPRW/.hex
 │   │   └── augment.py, camera.py, synth_plates.py, fetch_external.py, package_exports.py
+│   ├── Demo/                         # Ứng dụng Web Demo Ảnh tĩnh & Live Camera MacBook (INT8/FP32)
 │   ├── HIL/
 │   │   └── hil_uart_demo.py          # Công cụ PC HIL gửi ảnh qua UART2 / mô phỏng RV32IM
 │   └── Labeling/                     # Công cụ web Flask+SQLite gán nhãn nội bộ

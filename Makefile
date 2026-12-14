@@ -1,8 +1,12 @@
 # Top-Level Build & Verification Makefile — LPR on RISC-V AE350 + FPGA GW5AST-138B
-PY := Software/Dataset/.venv/bin/python
+ifneq ($(wildcard Software/Dataset/.venv/bin/python),)
+  PY ?= Software/Dataset/.venv/bin/python
+else
+  PY ?= python3
+endif
 GOWIN_SIMLIB ?= /Applications/GowinIDE.app/Contents/Resources/Gowin_EDA/IDE/simlib/gw5a
 
-.PHONY: help ai ai-export fpga fw fw-py fw-c sim-rtl sim-video sim-fw hil-sim verify-all clean
+.PHONY: help ai ai-export fpga unpack-fpga fw fw-py fw-c sim-rtl sim-video sim-fw hil-sim verify-all clean
 
 help:
 	@echo "LPR RISC-V AE350 + FPGA GW5AST-138B — Cac muc tieu chinh:"
@@ -11,6 +15,7 @@ help:
 	@echo "  make sim-rtl     Mo phong Verilog RTL kiem chung 100% bit-exact 13 lop CNN"
 	@echo "  make sim-video   Mo phong Camera OV5640 -> Async FIFO -> FB -> HDMI 720p60 OSD"
 	@echo "  make fpga        Tong hop + Place & Route + tao Bitstream (.fs) bang Gowin gw_sh"
+	@echo "  make unpack-fpga Giai nen & kiem tra SHA256 Bitstream release (.fs, 0xA4C6) de nap ngay"
 	@echo "  make fw          Bien dich ca Firmware Python (py2bin) va Firmware C (riscv64-elf-gcc)"
 	@echo "  make sim-fw      Chay thu Firmware Python .bin tren trinh mo phong RV32IM + C host test"
 	@echo "  make hil-sim     Chay kiem thu HIL 20 anh test_cam qua giao thuc UART2 mo phong"
@@ -24,6 +29,9 @@ ai-export:
 
 fpga:
 	./ae350_customized_demo/build_fpga.sh
+
+unpack-fpga:
+	$(PY) ae350_customized_demo/release/unpack_bitstream.py
 
 fw-py:
 	$(MAKE) -C Compilation_Tools all
@@ -78,7 +86,7 @@ sim-snapshot-ahb:
 	vvp /tmp/lpr_snapshot_verify/ahb.vvp
 
 hil-sim: fw-py
-	$(PY) Software/HIL/hil_uart_demo.py --sim --n 20
+	$(PY) Software/HIL/hil_uart_demo.py --sim --n 20 --out-dir /tmp/lpr_hil_verify
 
 verify-all: fw sim-rtl sim-video
 	$(MAKE) -C ae350_customized_demo/src_ae350 host-test
@@ -87,4 +95,4 @@ verify-all: fw sim-rtl sim-video
 clean:
 	$(MAKE) -C Compilation_Tools clean
 	$(MAKE) -C ae350_customized_demo/src_ae350 clean
-	rm -rf /tmp/lpr_rtl_verify /tmp/lpr_synth_test
+	rm -rf /tmp/lpr_rtl_verify /tmp/lpr_vid_verify /tmp/lpr_snapshot_verify /tmp/lpr_hil_verify /tmp/lpr_synth_test

@@ -3,7 +3,7 @@
 hil_uart_demo.py — Công cụ kiểm thử Hardware-in-the-Loop (HIL) PC <-> Board AE350 qua UART2.
 
 Hỗ trợ 2 chế độ:
-  1. Board thật qua cổng USB-UART2 (TXD=U16, RXD=V16, 115200/921600 bps):
+  1. Board thật qua cổng USB-UART2 (TXD=P15, RXD=N16 qua USB-C BL616, 115200 bps):
        python Software/HIL/hil_uart_demo.py --port /dev/cu.usbserial-0001 --baud 115200 --n 20
   2. Chế độ mô phỏng thực thi trực tiếp file nhị phân RV32IM (.bin) biên dịch từ Python:
        python Software/HIL/hil_uart_demo.py --sim --n 20
@@ -141,8 +141,8 @@ def main() -> None:
     except TimeoutError as exc:
         raise SystemExit(
             f"[HIL] Không nhận phản hồi PING qua {args.port} @ {args.baud} ({exc}).\n"
-            "  Kiểm tra: (1) LED5 DDR3_INIT sáng & LED4(N21) boot sáng; "
-            "(2) Đúng cổng USB-UART2 (TXD=U16, RXD=V16); "
+            "  Kiểm tra: (1) LED5 DDR3_INIT sáng & LED3(N21) boot sáng; "
+            "(2) Đúng cổng USB-C JTAG|UART2 (TXD=P15, RXD=N16); "
             "(3) Thử đổi --baud 57600 nếu UCLK = APB_CLK/2."
         )
     ver, st, cyc = struct.unpack("<III", rpay)
@@ -162,8 +162,10 @@ def main() -> None:
     if (not args.sim) and args.load_weights:
         upload_lprw(link, args.weights)
 
-    # 2. Chạy liên tục N khung ảnh test_cam 320x240
+    # 2. Chạy liên tục N khung ảnh test_cam 320x240 (tự động fallback sang Data/Samples/test_cam khi clone từ Git)
     te_dir = PROJECT_ROOT / "Data" / "Aug" / "plate" / "test_cam"
+    if not (te_dir / f"{args.split}.txt").exists():
+        te_dir = PROJECT_ROOT / "Data" / "Samples" / "test_cam"
     rels = [ln.strip() for ln in (te_dir / f"{args.split}.txt").read_text().splitlines() if ln.strip()]
     # Chọn đều trên toàn bộ tập test để đa dạng xe & tỷ lệ cỡ biển (15/25/35%)
     step = max(1, len(rels) // args.n)

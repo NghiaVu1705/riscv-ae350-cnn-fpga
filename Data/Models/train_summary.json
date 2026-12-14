@@ -1,0 +1,93 @@
+{
+  "device": "mps",
+  "seed": 7,
+  "plate": {
+    "conf_thr": 0.55,
+    "params": 42861,
+    "val_clean": {
+      "n": 273,
+      "recall": 0.9478,
+      "precision": 0.9534,
+      "f1": 0.9506,
+      "mean_iou": 0.6943
+    },
+    "val_cam": {
+      "n": 273,
+      "recall": 0.9304,
+      "precision": 0.9386,
+      "f1": 0.9345,
+      "mean_iou": 0.688
+    },
+    "test_clean": {
+      "n": 260,
+      "recall": 0.8614,
+      "precision": 0.8614,
+      "f1": 0.8614,
+      "mean_iou": 0.6878
+    },
+    "test_cam": {
+      "n": 260,
+      "recall": 0.8577,
+      "precision": 0.8609,
+      "f1": 0.8593,
+      "mean_iou": 0.6812
+    },
+    "test_cam_nearest": {
+      "n": 260,
+      "recall": 0.8502,
+      "precision": 0.8566,
+      "f1": 0.8534,
+      "mean_iou": 0.6787
+    },
+    "checkpoint": "/Users/m1/Documents/VKU/Python_ES/Final_Project/Data/Models/platenet_t.pt"
+  },
+  "ocr": {
+    "params": 171312,
+    "val_real": {
+      "n": 111,
+      "exact": 0.6937,
+      "char_acc": 0.9099,
+      "1line": {
+        "n": 59,
+        "exact": 0.7119,
+        "char_acc": 0.9301
+      },
+      "2line": {
+        "n": 52,
+        "exact": 0.6731,
+        "char_acc": 0.887
+      }
+    },
+    "val_synth31": {
+      "n": 1000,
+      "exact": 0.657,
+      "char_acc": 0.8763,
+      "1line": {
+        "n": 566,
+        "exact": 0.6396,
+        "char_acc": 0.8558
+      },
+      "2line": {
+        "n": 434,
+        "exact": 0.6797,
+        "char_acc": 0.9002
+      }
+    },
+    "test_real": {
+      "n": 91,
+      "exact": 0.7692,
+      "char_acc": 0.9286,
+      "1line": {
+        "n": 47,
+        "exact": 0.7872,
+        "char_acc": 0.9388
+      },
+      "2line": {
+        "n": 44,
+        "exact": 0.75,
+        "char_acc": 0.9176
+      }
+    },
+    "checkpoint": "/Users/m1/Documents/VKU/Python_ES/Final_Project/Data/Models/plateocr_ctc.pt"
+  }
+}

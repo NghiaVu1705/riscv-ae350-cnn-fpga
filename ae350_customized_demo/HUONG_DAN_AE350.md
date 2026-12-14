@@ -1,38 +1,39 @@
 # Hướng dẫn sử dụng AE350 trên Tang Mega 138K Pro
 
-> Đúc kết từ quá trình debug thực tế (07/2026) — demo `ae350_customized_demo` đã chạy thành công theo đúng quy trình trong file này.
+> Đúc kết từ quá trình phát triển & debug thực tế — hệ thống LPR hoàn chỉnh (`ae350_customized_demo`, CheckSum `0xA4C6`) đã đóng timing 100% và chạy ổn định theo đúng quy trình trong file này.
 >
-> Board: Sipeed Tang Mega 138K Pro (GW5AST-138B, FCPBGA676A) — FPGA có nhân cứng RISC-V **AE350** (Andes A25, 800 MHz).
+> Board: Sipeed Tang Mega 138K Pro (`GW5AST-LV138FPG676AC1/I0`) — FPGA có nhân cứng RISC-V **AE350** (Andes A25 @ 400 MHz chuẩn C1, AHB/APB/DDR 50 MHz).
 
 ---
 
-## 1. Kiến trúc tổng thể
+## 1. Kiến trúc tổng thể (3 phân vùng SPI Flash 16 MB)
 
-Demo gồm **2 phần độc lập**, build bằng 2 tool khác nhau:
+Hệ thống gồm **3 phân vùng độc lập** trên cùng chip SPI Flash `W25Q128 (16 MB)` (cũng đã có sẵn bản build đóng gói tại `ae350_customized_demo/release/` và `Data/Models/`):
 
-| Phần | Build bằng | Output | Nạp vào |
+| Phân vùng | Build bằng / Nguồn sẵn có | Output | Nạp vào Flash |
 |------|-----------|--------|---------|
-| FPGA design (SoC + DDR3 + PLL) | Gowin IDE / `gw_sh` | `impl/pnr/ae350_customized_demo.fs` | Flash @ `0x000000` hoặc SRAM |
-| Firmware RISC-V (`src_ae350/`) | `make` (riscv64-elf-gcc) | `build/led_blink.bin` | Flash @ **`0x600000`** |
+| **1. Bitstream FPGA** (AE350 + CNN 16×9 PE + 720p60 DDR3 VFB + 3×3 Sharpen + Dual-HDMI) | `make fpga` (`gw_sh`) hoặc `make unpack-fpga` (từ `release/*.fs.gz`) | `impl/pnr/ae350_customized_demo.fs` (`0xA4C6`) | **`0x000000`** *(hoặc SRAM)* |
+| **2. Firmware RISC-V** (Python→RV32IM hoặc C bare-metal) | `make fw` (`py2bin.py` / `riscv64-elf-gcc`) hoặc từ `release/*.bin` | `Compilation_Tools/out/lpr_ae350_app.bin` (`33,7 KiB`)<br>hoặc `src_ae350/build/lpr_firmware.bin` (`7,3 KiB`) | **`0x600000`** *(XIP `@ 0x80000000`)* |
+| **3. Trọng số AI kép (`LPRW v1.0`)** (`PlateNet-T+` + `PlateOCR_CTC`) | `make ai-export` hoặc dùng sẵn trên Git | `Data/Models/lpr_weights.bin` (`217,6 KiB`) | **`0x700000`** *(XIP `@ 0x80100000`)* |
 
-CPU chạy kiểu **XIP**: đọc lệnh trực tiếp từ SPI flash. **Cùng một con flash W25Q128 (16 MB)** chứa cả bitstream lẫn firmware — flash này nối vào chân config MSPI của FPGA (dual-purpose: CCLK/H13, MCS_N/P18, D00/R14, D01/R15, D02/P14, D03/N14).
+CPU chạy kiểu **XIP**: đọc lệnh trực tiếp từ SPI flash và khi bật nguồn tự động kiểm tra chữ ký `LPRW` tại `0x80100000` (Flash `0x700000`) để tải trọng số vào `256 KB` Weight BSRAM cho chế độ **Standalone Camera → HDMI**.
 
 ```
-Flash vật lý 16MB:  [0x000000: bitstream FPGA (~4.5MB)] [0x600000: firmware .bin] [...trống...]
-CPU nhìn thấy:       0x80000000 ──map──> flash 0x600000
+Flash vật lý 16MB:  [0x000000: bitstream .fs (~4.5MB)] [0x600000: firmware .bin] [0x700000: lpr_weights.bin (218KB)]
+CPU nhìn thấy:       0x80000000 ──map──> flash 0x600000 | 0x80100000 ──map──> flash 0x700000
 ```
 
-### Memory map (MUG1029, Table 3-1)
+### Memory map (MUG1029 + Custom FPGA Slaves)
 
 | Vùng CPU | Mô tả |
 |----------|-------|
-| `0x00000000` | DDR3 (data memory, qua AHB — design này dùng DDR3 customized) |
-| `0x80000000` | **Flash instruction (XIP)** ↔ flash offset `0x600000` |
-| `0xA0000000` | ILM 64 KB (trong hardcore) |
-| `0xA0200000` | DLM 64 KB (trong hardcore) — firmware để stack/data ở đây |
-| `0xF0100000` | SMU |
-| `0xF0300000` | UART2 (TXD = U16, RXD = V16) |
-| `0xF0700000` | GPIO — LED = bit [2:0], KEY = bit [5:3] |
+| `0x00000000 – 0x00FFFFFF` | DDR3 (data memory 16 MB + cửa sổ đọc khung HD RGB565 `0x00E00000..0x00FC1FFF` khi `VID_SNAPSHOT.ACK=1`) |
+| `0x01000000 – 0x0107FFFF` | Khối tăng tốc **CNN INT8 16×9 PE** (`Regs`, `Desc`, `Ping/Pong 2×64 KB`, `Weight BSRAM 256 KB`) |
+| `0x01080000 – 0x010A00FF` | **Camera OV5640 + Framebuffer HIL 320×240 + 4-Bank HD VFB + 3×3 Sharpen + Dual-HDMI OSD** |
+| `0x80000000` / `0x80100000` | **Flash XIP**: Firmware (`0x600000`) & Trọng số AI `LPRW` (`0x700000`) |
+| `0xA0000000` / `0xA0200000` | ILM 64 KB / DLM 64 KB (trong hardcore — firmware để stack/data ở DLM) |
+| `0xF0300000` | **UART2** (`TXD = P15`, `RXD = N16` qua chip BL616 cổng USB-C `JTAG\|UART`, `115200 8N1`) |
+| `0xF0700000` | GPIO — `LED[3:0]` (`R26, L20, M25, N21`), `KEY[2:0]` (`K16, F15, G15`) |
 
 ### Nút bấm & LED trên dock
 
@@ -94,17 +95,17 @@ Ghi chú:
 - Warning `VCCX is illegal ... set to default` và các warning `FLASH_SPI_CLK`/`PR1014` là vô hại (có sẵn từ design gốc).
 - **UserCode/CheckSum** trong header file `.fs` (vd `0x3049`) dùng để xác nhận Programmer đang nạp đúng bản build — log SRAM Program sẽ in `User Code is: 0x0000xxxx`.
 
-## 4. Build firmware
+## 4. Build hoặc dùng sẵn Firmware & Bitstream
 
 ```bash
-cd src_ae350
-brew install riscv64-elf-gcc   # nếu chưa có
-make clean && make
+# Cách nhanh nhất sau khi clone từ Git (giải nén bitstream 0xA4C6 + build cả 2 firmware):
+make unpack-fpga
+make fw
 ```
 
-- Output: `build/led_blink.bin` (~280 byte). Kiểm tra `build/led_blink.map`: `.text` bắt đầu `0x80000000`.
-- Sửa hành vi LED: chỉnh `main.c` (nhịp delay ~40 triệu ≈ 0.3–0.5 s ở 800 MHz có I-cache).
-- **Không** add file firmware vào project Gowin — hai phần build riêng.
+- **Firmware Python → RV32IM (không cần GCC):** `Compilation_Tools/out/lpr_ae350_app.bin` (`34.527 B`, bản sao sẵn trong `ae350_customized_demo/release/lpr_ae350_app.bin`).
+- **Firmware C bare-metal (cần `riscv64-elf-gcc`):** `ae350_customized_demo/src_ae350/build/lpr_firmware.bin` (`7.496 B`, bản sao sẵn trong `ae350_customized_demo/release/lpr_firmware_c.bin`) và `led_blink.bin` (`260 B`).
+- **Không** add file firmware `.bin` vào project Gowin — FPGA và Firmware nạp vào các địa chỉ Flash tách biệt.
 
 ## 5. Nạp board (Gowin Programmer)
 
@@ -112,28 +113,29 @@ Quy tắc chung:
 - JTAG chain hiện 2 hàng thiết bị → hàng 2 để **Bypass**; **mỗi lần chạy chỉ enable đúng 1 hàng/1 operation** (enable cả 2 → lỗi *"Gowin Device not found"*).
 - Access Mode: `External Flash Mode Arora V` cho các op exFlash; file `.bin` chọn ở ô **FW/MCU/Binary Input Options**.
 
-### Flow A — Bền (khuyên dùng; chạy lại sau khi mất điện)
+### Flow A — Bền, Standalone hoàn chỉnh (khuyên dùng; tự chạy lại sau khi mất điện)
 
 | Bước | Operation | File | Start Address |
 |------|-----------|------|---------------|
-| 1 | `exFlash Erase,Program Arora V` | `impl/pnr/ae350_customized_demo.fs` | `0x000000` |
-| 2 | `exFlash C Bin Erase,Program,Verify Arora V` | `src_ae350/build/led_blink.bin` | `0x600000` |
-| 3 | **Tắt/bật nguồn** | — | — |
+| 1 | `exFlash Erase,Program Arora V` | `ae350_customized_demo/impl/pnr/ae350_customized_demo.fs` (`0xA4C6`) | `0x000000` |
+| 2 | `exFlash C Bin Erase,Program,Verify Arora V` | `ae350_customized_demo/release/lpr_ae350_app.bin` *(hoặc `lpr_firmware_c.bin`)* | `0x600000` |
+| 3 | `exFlash C Bin Erase,Program,Verify Arora V` | `Data/Models/lpr_weights.bin` | `0x700000` |
+| 4 | **Tắt/bật nguồn** | — | — |
 
-### Flow B — Nhanh (bitstream trong SRAM, mất khi tắt điện)
+### Flow B — Nhanh khi thử nghiệm đổi Firmware (bitstream trong SRAM)
 
-1. `exFlash C Bin Erase,Program,Verify Arora V` — `led_blink.bin` @ `0x600000`.
+1. `exFlash C Bin Erase,Program,Verify Arora V` — file `.bin` @ `0x600000`.
    *(Sau bước này FPGA bị xóa SRAM → tắt hết LED — bình thường.)*
-2. `SRAM Program` — file `.fs` (kiểm tra User Code khớp bản build).
+2. `SRAM Program` — file `.fs` (kiểm tra `User Code is: 0x0000A4C6`).
 
-> Chỉ cần đổi firmware: chạy lại đúng 2 bước của Flow B (mỗi bước ~1 giây + ~24 giây).
-> Chỉ cần đổi FPGA design: nạp lại `.fs` (firmware trong flash vẫn còn nguyên).
+### Dấu hiệu chạy đúng & Phím tắt Terminal UART2 (`115200 8N1`)
 
-### Dấu hiệu chạy đúng
-
-1. LED5 (`DDR3_INIT`) **sáng** vài trăm ms sau khi có bitstream → DDR3 OK, CPU chạy.
-2. Cả 3 LED user sáng gần như ngay (GPIO kéo xuống 0, LED active-low).
-3. LED chạy tuần tự: LED0→LED1→LED2→cả 3→tắt dần từng cái→lặp, nhịp ~0.3–0.5 s.
+1. LED5 (`DDR3_INIT`, chân `N23`) **sáng** vài trăm ms sau khi có bitstream → DDR3 OK, CPU nhả reset.
+2. LED3 (`N21`) & LED0 (`R26`) sáng báo boot thành công + sẵn sàng suy luận.
+3. Mở Terminal Serial (`115200 8N1`) trên cổng USB-C `JTAG|UART` (`TXD=P15, RXD=N16`):
+   - In banner khởi động kèm trạng thái `HW=0x01001009 VID=0xCA56.... weights=1`.
+   - Nhấn **`s`** (hoặc `?`) để xem trạng thái sống (`i2c_done`, `tmds`, `cam`, `hd`, `fcnt`, `weights`).
+   - Nhấn **`0`**, **`1`**, **`2`** để đổi bộ lọc nét phần cứng 3×3 (`0` = ảnh gốc, `1` = nét nhẹ ⅛, `2` = nét chuẩn ¼).
 
 ## 6. Bảng chẩn đoán nhanh
 
@@ -150,7 +152,7 @@ Quy tắc chung:
 ## 7. Phát triển tiếp
 
 - **Đọc nút bấm:** KEY = GPIO bit [5:3], set hướng input (mặc định), đọc `GPIO_DATAIN` (offset `0x20`). Nút nhấn = mức 0 (pull-up ngoài).
-- **UART2:** base `0xF0300000`, TXD ra chân U16 — thêm init UART nếu cần printf debug.
+- **UART2 trên Dock:** base `0xF0300000`, nối qua chip BL616 USB-C `JTAG|UART` tại chân **`TXD = P15`, `RXD = N16`** (`115200 8N1`, `APB_CLK = 50 MHz`, `DIV = 27`).
 - **Dùng SDK đầy đủ của Gowin** (BSP + driver + FreeRTOS): tải RiscV_AE350_SOC_RDS từ Gowin, build mode `BUILD_XIP` (sag `ae350-xip.sag`), vẫn nạp `.bin` @ `0x600000` như trên.
 - Debug JTAG CPU: dùng cổng JTAG AE350 (TCK Y21, TMS W21, TDI P23, TDO U14, TRST P21) với AndeSight RDS.
 

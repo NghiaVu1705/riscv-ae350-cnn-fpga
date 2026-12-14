@@ -1,0 +1,455 @@
+{
+  "mode": "rv32im_sim",
+  "binary": "lpr_ae350_app.bin",
+  "hw_version": "0x01001009",
+  "ddr3_256kb_errors": 0,
+  "frames_tested": 20,
+  "frames_with_detection": 20,
+  "detection_hit_rate": 1.0,
+  "hw_clk_mhz": 50.0,
+  "avg_total_ms": 64.93,
+  "est_fps": 15.4,
+  "wall_seconds": 277.9,
+  "records": [
+    {
+      "idx": 0,
+      "image": "images/clean_00000.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            64,
+            81,
+            204,
+            151
+          ],
+          "score": 209,
+          "text": "59A85353"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 1,
+      "image": "images/clean_00013.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            104,
+            88,
+            200,
+            133
+          ],
+          "score": 228,
+          "text": "59A85353"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 2,
+      "image": "images/clean_00026.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            102,
+            95,
+            198,
+            152
+          ],
+          "score": 206,
+          "text": "51A54668"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 3,
+      "image": "images/clean_00039.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            123,
+            97,
+            205,
+            153
+          ],
+          "score": 209,
+          "text": "51A54668"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 4,
+      "image": "images/clean_00052.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            91,
+            86,
+            217,
+            142
+          ],
+          "score": 144,
+          "text": "59A85349"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 5,
+      "image": "images/clean_00065.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            118,
+            103,
+            170,
+            152
+          ],
+          "score": 245,
+          "text": "29A12353"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 6,
+      "image": "images/clean_00078.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            117,
+            99,
+            235,
+            148
+          ],
+          "score": 202,
+          "text": "82A64259"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 7,
+      "image": "images/clean_00091.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            104,
+            101,
+            208,
+            150
+          ],
+          "score": 198,
+          "text": "48A92953"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 8,
+      "image": "images/clean_00104.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            54,
+            95,
+            194,
+            152
+          ],
+          "score": 171,
+          "text": "7B17895"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 9,
+      "image": "images/clean_00117.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            115,
+            75,
+            189,
+            145
+          ],
+          "score": 230,
+          "text": "81A50753"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 10,
+      "image": "images/clean_00130.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            103,
+            93,
+            221,
+            150
+          ],
+          "score": 171,
+          "text": "81A56753"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 11,
+      "image": "images/clean_00143.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            92,
+            72,
+            232,
+            178
+          ],
+          "score": 212,
+          "text": "51A54653"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 12,
+      "image": "images/clean_00156.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            100,
+            95,
+            196,
+            148
+          ],
+          "score": 202,
+          "text": "81A56789"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 13,
+      "image": "images/clean_00169.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            92,
+            90,
+            232,
+            160
+          ],
+          "score": 190,
+          "text": "51A12345"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 14,
+      "image": "images/clean_00182.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            110,
+            96,
+            162,
+            136
+          ],
+          "score": 216,
+          "text": "60A27413"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 15,
+      "image": "images/clean_00195.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            112,
+            81,
+            216,
+            162
+          ],
+          "score": 202,
+          "text": "60A27413"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 16,
+      "image": "images/clean_00208.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            77,
+            93,
+            231,
+            153
+          ],
+          "score": 166,
+          "text": "67B33368"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 17,
+      "image": "images/clean_00221.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            125,
+            86,
+            243,
+            146
+          ],
+          "score": 194,
+          "text": "59C12345"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 18,
+      "image": "images/clean_00234.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            25,
+            73,
+            151,
+            154
+          ],
+          "score": 202,
+          "text": "42A92968"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    },
+    {
+      "idx": 19,
+      "image": "images/clean_00247.jpg",
+      "n_det": 1,
+      "plates": [
+        {
+          "box": [
+            87,
+            88,
+            213,
+            144
+          ],
+          "score": 230,
+          "text": "66C12345"
+        }
+      ],
+      "det_cyc": 1280448,
+      "ocr_cyc": 1784672,
+      "det_ms": 25.61,
+      "ocr_ms": 35.69,
+      "est_total_ms": 64.93
+    }
+  ]
+}
