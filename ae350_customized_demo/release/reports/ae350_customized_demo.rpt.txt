@@ -5,34 +5,34 @@
 1. PnR Messages
 
   <Report Title>: PnR Report
-  <Design File>: /private/tmp/lpr_native_reset_route.XiEZcR/impl/gwsynthesis/ae350_customized_demo.vg
-  <Physical Constraints File>: /private/tmp/lpr_native_reset_route.XiEZcR/src/ae350_customized_demo.cst
-  <Timing Constraints File>: /private/tmp/lpr_native_reset_route.XiEZcR/src/ae350_customized_demo.sdc
+  <Design File>: /Users/m1/Documents/VKU/Python_ES/Final_Project/ae350_customized_demo/impl/gwsynthesis/ae350_customized_demo.vg
+  <Physical Constraints File>: /Users/m1/Documents/VKU/Python_ES/Final_Project/ae350_customized_demo/src/ae350_customized_demo.cst
+  <Timing Constraints File>: /Users/m1/Documents/VKU/Python_ES/Final_Project/ae350_customized_demo/src/ae350_customized_demo.sdc
   <Tool Version>: V1.9.12.03
   <Part Number>: GW5AST-LV138FPG676AC1/I0
   <Device>: GW5AST-138
   <Device Version>: B
-  <Created Time>:Fri Dec  4 20:39:34 2026
+  <Created Time>:Mon Dec 14 13:20:54 2026
 
 
 2. PnR Details
 
   Running placement:
-    Placement Phase 0: CPU time = 0h 0m 13s, Elapsed time = 0h 0m 13s
-    Placement Phase 1: CPU time = 0h 0m 0.568s, Elapsed time = 0h 0m 0.568s
-    Placement Phase 2: CPU time = 0h 0m 11s, Elapsed time = 0h 0m 11s
-    Placement Phase 3: CPU time = 0h 0m 25s, Elapsed time = 0h 0m 25s
-    Total Placement: CPU time = 0h 0m 49s, Elapsed time = 0h 0m 49s
+    Placement Phase 0: CPU time = 0h 0m 44s, Elapsed time = 0h 1m 3s
+    Placement Phase 1: CPU time = 0h 0m 3s, Elapsed time = 0h 0m 3s
+    Placement Phase 2: CPU time = 0h 0m 30s, Elapsed time = 0h 0m 44s
+    Placement Phase 3: CPU time = 0h 1m 29s, Elapsed time = 0h 2m 6s
+    Total Placement: CPU time = 0h 2m 45s, Elapsed time = 0h 3m 57s
  Running routing:
-    Routing Phase 0: CPU time = 0h 0m 0.414s, Elapsed time = 0h 0m 0.415s
-    Routing Phase 1: CPU time = 0h 1m 21s, Elapsed time = 0h 1m 21s
-    Routing Phase 2: CPU time = 0h 0m 0.326s, Elapsed time = 0h 0m 0.327s
+    Routing Phase 0: CPU time = 0h 0m 1s, Elapsed time = 0h 0m 2s
+    Routing Phase 1: CPU time = 0h 5m 7s, Elapsed time = 0h 7m 4s
+    Routing Phase 2: CPU time = 0h 0m 0.266s, Elapsed time = 0h 0m 0.267s
     Routing Phase 3: CPU time = 0h 0m 0s, Elapsed time = 0h 0m 0s
-    Total Routing: CPU time = 0h 1m 22s, Elapsed time = 0h 1m 22s
+    Total Routing: CPU time = 0h 5m 8s, Elapsed time = 0h 7m 6s
  Generate output files:
-    CPU time = 0h 0m 7s, Elapsed time = 0h 0m 7s
+    CPU time = 0h 0m 25s, Elapsed time = 0h 0m 33s
 
- Total Time and Memory Usage: CPU time = 0h 2m 17s, Elapsed time = 0h 2m 17s, Peak memory usage = 1964MB
+ Total Time and Memory Usage: CPU time = 0h 8m 19s, Elapsed time = 0h 11m 36s, Peak memory usage = 1989MB
 
 
 3. Resource Usage Summary
@@ -40,15 +40,15 @@
   --------------------------------------------------------------------------------
   Resources                   | Usage                               | Utilization
   --------------------------------------------------------------------------------
-  Logic                       | 17672/138240                        |  13%
-    --LUT,ALU,ROM16           | 17672(14132 LUT, 3540 ALU, 0 ROM16) | -
+  Logic                       | 17448/138240                        |  13%
+    --LUT,ALU,ROM16           | 17448(13943 LUT, 3505 ALU, 0 ROM16) | -
     --SSRAM(RAM16)            | 0                                   | -
-  Register                    | 18716/139140                        |  14%
+  Register                    | 18493/139140                        |  14%
     --Logic Register as Latch | 1/138240                            |  <1%
-    --Logic Register as FF    | 18715/138240                        |  14%
+    --Logic Register as FF    | 18492/138240                        |  14%
     --I/O Register as Latch   | 0/900                               |  0%
     --I/O Register as FF      | 0/900                               |  0%
-  CLS                         | 17890/69120                         |  26%
+  CLS                         | 17821/69120                         |  26%
   I/O Port                    | 130/312                             |  42%
   I/O Buf                     | 117                                 | -
     --Input Buf               | 18                                  | -
@@ -60,9 +60,9 @@
     --OSER8_MEM               | 40
     --OSER10                  | 8
     --IODELAY                 | 32
-  BSRAM                       | 335/340                             | 99%
+  BSRAM                       | 315/340                             | 93%
     --SP                      | 193
-    --SDPB                    | 86
+    --SDPB                    | 66
     --SDPX9B                  | 16
     --DPB                     | 40
   DSP                         | 76/298                              | 26%
@@ -113,17 +113,17 @@
   AHB_CLK        | PRIMARY        |  PTR2 PTR3 PBR2 PBR3
   APB_CLK        | PRIMARY        |  PTR3
   RTC_CLK        | PRIMARY        |  PTR3
-  DDR3_CLK_IN    | PRIMARY        |  PTR0 PTR1 PBR0 PBR1
+  DDR3_CLK_IN    | PRIMARY        |  PTR0 PTR1 PBR0
   cmos_xclk_d    | PRIMARY        |  PBR1
-  vfb_ddr_clk    | PRIMARY        |  PTR0 PTR1 PBR0 PBR1 PBR2
+  vfb_ddr_clk    | PRIMARY        |  PTR0 PTR1 PBR0 PBR1
   u_lpr_video_hdmi/serial_clk| PRIMARY        |  PTR3 PBR1 PBR2
   CLK_d          | LW             |  -
   cmos_pclk_d    | LW             |  -
+  vfb_ddr_rstn   | LW             |  -
   DDR_HRSTN      | LW             |  -
   u_lpr_video_hdmi/video_clk| LW             |  -
   u_lpr_video_hdmi/n36_6| LW             |  -
   u_gw_ahb_ddr3_top/u_gw_ahb_ddr3/u_DDR3_Memory_Interface_Top/gw3_top/ddr_rst| LW             |  -
-  u_RiscV_AE350_SOC_Top/n250_3| LW             |  -
   u_RiscV_AE350_SOC_Top/u_RiscV_AE350_SOC/HRESETN| LW             |  -
   DDR3_MEMORY_CLK| HCLK           | BANK6_HCLK0 BANK7_HCLK0
   u_lpr_video_hdmi/serial_clk| HCLK           | BANK4_HCLK3 BANK5_HCLK3 BANK2_HCLK2

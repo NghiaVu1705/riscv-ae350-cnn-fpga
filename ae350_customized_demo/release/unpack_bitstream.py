@@ -9,7 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 GZ_PATH = HERE / "ae350_customized_demo.fs.gz"
 OUT_DEFAULT = HERE.parent / "impl" / "pnr" / "ae350_customized_demo.fs"
-EXP_SHA256 = "61f48b055c149ba6a44a26340e85c4a3173ecc3bfe357113d32b8d6280341b6d"
+EXP_SHA256 = "62dfcfb7333367471ddb087098a1f2fb0e2e901790847e70dd1140a7c378c5b4"
 
 
 def main() -> None:
@@ -25,7 +25,7 @@ def main() -> None:
         if dst.exists():
             dst.chmod(0o644)
         dst.write_bytes(data)
-        print(f"[OK] Đã giải nén {dst} ({len(data):,} B, CheckSum=0xA4C6, SHA256 khớp 100%)")
+        print(f"[OK] Đã giải nén {dst} ({len(data):,} B, CheckSum=0xC766, SHA256 khớp 100%)")
 
 
 if __name__ == "__main__":

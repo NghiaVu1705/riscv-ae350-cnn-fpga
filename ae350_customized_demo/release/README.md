@@ -1,6 +1,6 @@
-# Gói Release Nạp Nhanh Lên Board (`CheckSum: 0xA4C6`)
+# Gói Release Nạp Nhanh Lên Board (`CheckSum: 0xC766`)
 
-Thư mục này lưu sẵn bộ sản phẩm nhị phân **đã đóng timing 100% (`0 / 72.812` vi phạm setup/hold)** và khớp **100% Bit-Exact**, giúp bất kỳ thành viên nào clone repo về máy Windows/macOS/Linux đều có thể **nạp thẳng lên board Sipeed Tang Mega 138K Pro bằng Gowin Programmer** mà không cần cài license Gowin EDA hay `riscv64-elf-gcc`.
+Thư mục này lưu sẵn bộ sản phẩm nhị phân **đã đóng timing 100% (`0 / 71.232` vi phạm setup/hold)** và khớp **100% Bit-Exact**, giúp bất kỳ thành viên nào clone repo về máy Windows/macOS/Linux đều có thể **nạp thẳng lên board Sipeed Tang Mega 138K Pro bằng Gowin Programmer** mà không cần cài license Gowin EDA hay `riscv64-elf-gcc`.
 
 ## 1. Giải nén Bitstream FPGA (`.fs`)
 
@@ -17,7 +17,7 @@ Script tự động giải nén ra cả `ae350_customized_demo/release/ae350_cus
 
 | Thứ tự | Start Address | Operation trên Gowin Programmer | Tệp nạp | Kích thước | Checksum / Vai trò |
 |:---:|---|---|---|---:|---|
-| **1** | **`0x000000`** | `exFlash Erase,Program Arora V` | `ae350_customized_demo/release/ae350_customized_demo.fs` | `42.303.589 B` | `UserCode / CheckSum = 0xA4C6` (SoC AE350 + CNN 16×9 PE + 720p60 DDR3 VFB + 3×3 Sharpen + Dual-HDMI OSD) |
+| **1** | **`0x000000`** | `exFlash Erase,Program Arora V` | `ae350_customized_demo/release/ae350_customized_demo.fs` | `42.197.765 B` | `UserCode / CheckSum = 0xC766` (SoC AE350 + CNN 16×9 PE + 720p60 DDR3 VFB + 4-phase CDC + OV5640 `0x3821=0x07` + Dual-HDMI OSD) |
 | **2** | **`0x600000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `ae350_customized_demo/release/lpr_ae350_app.bin` *(Python→RV32IM)*<br>*(hoặc `lpr_firmware_c.bin` — C bare-metal)* | `35.898 B`<br>*(`7.752 B`)* | Firmware XIP `@ 0x8000_0000` (Standalone Cam→HDMI + HIL UART2 + Terminal Log `115200 8N1`) |
 | **3** | **`0x700000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `Data/Models/lpr_weights.bin` | `222.848 B` | Ảnh trọng số kép `LPRW v1.0` (`PlateNet-T+` + `PlateOCR_CTC`) |
 
