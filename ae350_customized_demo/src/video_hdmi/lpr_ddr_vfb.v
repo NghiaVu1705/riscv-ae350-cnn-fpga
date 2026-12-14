@@ -370,8 +370,6 @@ module lpr_ddr_vfb #(
     reg [4:0]   wr_burst_cnt;
     reg [191:0] wr_pack_lo;
     reg [63:0]  wr_pack_hi;
-    reg         wr_cmd_sent;
-    reg         wr_dat_sent;
     reg [9:0]   wr_wdog;
     reg         wr_frame_bad;
     reg         wr_complete_at_vsync;
@@ -410,8 +408,10 @@ module lpr_ddr_vfb #(
     reg [15:0]  rd_beat_idx;
     reg [4:0]   rd_cmd_cnt;
     reg [4:0]   rd_rsp_cnt;
-    reg [9:0]   rd_wdog;
+    reg [1:0]   rd_cmd_cool;
+    reg [13:0]  rd_wdog;
     reg         rd_timed_out;
+    reg         rd_abort;
 
     // 1-cycle pipeline register on DDR3 read response so c_status never fans out to 1024 FF CEs
     reg         rd_vld_q;
@@ -429,7 +429,8 @@ module lpr_ddr_vfb #(
     wire hdmi_blank_reset = vid_vs_high || vid_vs_pending;
     wire read_burst_open = !hdmi_blank_reset && !rd_timed_out &&
                            (rd_cmd_cnt < BURST_BEATS) && (rd_beat_idx < FRAME_BEATS);
-    wire unpack_word = (rd_buf_cnt != 3'd0) && (!vid_fifo_full || hdmi_blank_reset);
+    wire unpack_word = (rd_buf_cnt != 3'd0) && (!vid_fifo_full || hdmi_blank_reset || rd_abort);
+    wire rd_push_buf = (rd_st == RD_ACTIVE) && rd_vld_q && (rd_buf_cnt < 3'd4);
     assign vfb_rd_req = !hdmi_blank_reset &&
                         cam_frame_ever_done &&
                         (rd_beat_idx < FRAME_BEATS) &&
@@ -437,16 +438,18 @@ module lpr_ddr_vfb #(
                         (!vfb_wr_req || !cam_near_full || hdmi_near_empty);
     assign vfb_urgent = (vfb_rd_req && hdmi_near_empty) || (vfb_wr_req && cam_near_full);
 
-    // Pure FF-driven simultaneous cmd_en & wr_data_en (matches Gowin IPUG281 + auto-refresh safe!)
-    assign vfb_wr_cmd_en = (wr_st == WR_FIRE) && (~wr_cmd_sent);
-    assign vfb_wr_dat_en = (wr_st == WR_FIRE) && (~wr_dat_sent);
+    // Gowin DDR3_Memory_Interface_Top registers cmd_en -> app_en (+1) -> cmd_ready (+2)
+    // and writes gw_cmd0 on app_en & ~(full_r & full_rr). Never assert cmd_en when
+    // cmd_ready==0 or wr_data_en when wr_data_rdy==0, and enforce >=2-cycle cooldown.
+    wire wr_abort_now = wr_frame_bad || cam_vs_high || cam_vs_pending;
+    wire wr_fire_now  = (wr_st == WR_FIRE) && !wr_abort_now && ddr_cmd_ready && ddr_wr_data_rdy;
+    assign vfb_wr_cmd_en = wr_fire_now;
+    assign vfb_wr_dat_en = wr_fire_now;
     assign vfb_wr_addr   = {4'b0010, 4'b0000, buf_wr, wr_beat_idx, 3'b000};
     assign vfb_wr_data   = {wr_pack_hi, wr_pack_lo};
 
-    wire wr_cmd_done_now = wr_cmd_sent | (vfb_wr_cmd_en & ddr_cmd_ready);
-    wire wr_dat_done_now = wr_dat_sent | (vfb_wr_dat_en & ddr_wr_data_rdy);
-
-    assign vfb_rd_cmd_en = (rd_st == RD_ACTIVE) && read_burst_open;
+    assign vfb_rd_cmd_en = (rd_st == RD_ACTIVE) && read_burst_open &&
+                           ddr_cmd_ready && (rd_cmd_cool == 2'd0);
     assign vfb_rd_addr   = {4'b0010, 4'b0000, buf_rd, rd_beat_idx, 3'b000};
 
     always @(posedge ddr_clk or negedge ddr_rst_n) begin
@@ -472,8 +475,6 @@ module lpr_ddr_vfb #(
             wr_burst_cnt        <= 5'd0;
             wr_pack_lo          <= 192'd0;
             wr_pack_hi          <= 64'd0;
-            wr_cmd_sent         <= 1'b0;
-            wr_dat_sent         <= 1'b0;
             wr_wdog             <= 10'd0;
             wr_frame_bad        <= 1'b0;
             wr_complete_at_vsync <= 1'b0;
@@ -483,8 +484,10 @@ module lpr_ddr_vfb #(
             rd_beat_idx         <= 16'd0;
             rd_cmd_cnt          <= 5'd0;
             rd_rsp_cnt          <= 5'd0;
-            rd_wdog             <= 10'd0;
+            rd_cmd_cool         <= 2'd0;
+            rd_wdog             <= 14'd0;
             rd_timed_out        <= 1'b0;
+            rd_abort            <= 1'b0;
             vfb_rd_done         <= 1'b0;
             rd_vld_q            <= 1'b0;
             rd_dat_q            <= 256'd0;
@@ -587,45 +590,33 @@ module lpr_ddr_vfb #(
                     wr_wdog             <= 10'd0;
                 end
                 WR_WAIT: begin
-                    // Capture 4th 64-bit word on first cycle in WR_WAIT
-                    if (wr_wdog == 10'd0)
-                        wr_pack_hi <= cam_fifo_rd_data;
-                    if (wr_frame_bad || cam_vs_high || cam_vs_pending) begin
+                    // Capture 4th 64-bit word after WR_LOAD0..WR_LOAD3 (5-cycle UI cooldown)
+                    wr_pack_hi <= cam_fifo_rd_data;
+                    wr_wdog    <= 10'd0;
+                    if (wr_abort_now)
                         wr_st <= WR_END;
-                    end else if (ddr_cmd_ready && ddr_wr_data_rdy) begin
-                        wr_cmd_sent <= 1'b0;
-                        wr_dat_sent <= 1'b0;
-                        wr_st       <= WR_FIRE;
-                    end else if (wr_wdog == 10'd1023) begin
-                        wr_frame_bad <= 1'b1;
-                        wr_st <= WR_END;
-                    end else begin
-                        wr_wdog <= wr_wdog + 10'd1;
-                    end
+                    else
+                        wr_st <= WR_FIRE;
                 end
                 WR_FIRE: begin
-                    if (wr_cmd_done_now && wr_dat_done_now) begin
-                        wr_cmd_sent  <= 1'b0;
-                        wr_dat_sent  <= 1'b0;
+                    if (wr_abort_now) begin
+                        wr_st <= WR_END;
+                    end else if (wr_fire_now) begin
+                        wr_wdog      <= 10'd0;
                         wr_beat_idx  <= wr_beat_idx + 16'd1;
                         wr_burst_cnt <= wr_burst_cnt + 5'd1;
                         if ((wr_burst_cnt + 5'd1 >= BURST_BEATS) ||
                             (wr_beat_idx + 16'd1 >= FRAME_BEATS) ||
-                            !wr_has_beat || cam_vs_high || cam_vs_pending) begin
+                            !wr_has_beat) begin
                             wr_st <= WR_END;
                         end else begin
                             wr_st <= WR_LOAD0;
                         end
-                    end else if ((wr_wdog == 10'd1023 || cam_vs_high || cam_vs_pending) &&
-                                 !wr_cmd_done_now && !wr_dat_done_now) begin
+                    end else if (wr_wdog == 10'd1023) begin
                         wr_frame_bad <= 1'b1;
-                        wr_cmd_sent <= 1'b0;
-                        wr_dat_sent <= 1'b0;
-                        wr_st       <= WR_END;
+                        wr_st        <= WR_END;
                     end else begin
-                        wr_cmd_sent <= wr_cmd_done_now;
-                        wr_dat_sent <= wr_dat_done_now;
-                        wr_wdog     <= wr_wdog + 10'd1;
+                        wr_wdog <= wr_wdog + 10'd1;
                     end
                 end
                 WR_END: begin
@@ -636,13 +627,15 @@ module lpr_ddr_vfb #(
             endcase
 
             // =================================================================
-            // HDMI Read Burst FSM (issues 4 x 256-bit reads, waits for all 4
-            // responses and unpacks all 16 x 64-bit words into HDMI Read FIFO)
+            // HDMI Read Burst FSM (issues 4 x 256-bit reads with 2-cycle UI
+            // cooldown, waits for responses, and unpacks 16 x 64-bit words)
             // =================================================================
             case (rd_st)
                 RD_IDLE: begin
-                    rd_wdog <= 10'd0;
+                    rd_wdog      <= 14'd0;
                     rd_timed_out <= 1'b0;
+                    rd_abort     <= 1'b0;
+                    rd_cmd_cool  <= 2'd2;
                     if (vfb_rd_grant && !vfb_rd_done) begin
                         rd_cmd_cnt    <= 5'd0;
                         rd_rsp_cnt    <= 5'd0;
@@ -657,28 +650,40 @@ module lpr_ddr_vfb #(
                     end
                 end
                 RD_ACTIVE: begin
-                    if (!rd_timed_out) begin
-                        rd_wdog <= rd_wdog + 10'd1;
-                        if (rd_wdog == 10'd1023)
+                    // Tier 1 (1023 cyc): close new commands; wait for accepted reads.
+                    // Tier 2 (8191 cyc): abort & release lane so arbiter never hangs.
+                    if (vfb_rd_cmd_en || rd_vld_q) begin
+                        rd_wdog <= 14'd0;
+                    end else if (!rd_abort) begin
+                        rd_wdog <= rd_wdog + 14'd1;
+                        if (rd_wdog == 14'd1023)
                             rd_timed_out <= 1'b1;
+                        if (rd_wdog == 14'd8191) begin
+                            rd_timed_out <= 1'b1;
+                            rd_abort     <= 1'b1;
+                        end
                     end
 
-                    // 1. Advance command counter on every accepted DDR3 read command
-                    if (vfb_rd_cmd_en && ddr_cmd_ready) begin
+                    // 1. Advance command counter + 2-cycle gw_cmd0 cmd_ready cooldown
+                    if (vfb_rd_cmd_en) begin
                         rd_beat_idx <= rd_beat_idx + 16'd1;
                         rd_cmd_cnt  <= rd_cmd_cnt + 5'd1;
+                        rd_cmd_cool <= 2'd2;
+                    end else if (rd_cmd_cool != 2'd0) begin
+                        rd_cmd_cool <= rd_cmd_cool - 2'd1;
                     end
 
                     // 2. Capture pipelined 256-bit DDR3 read beats into 4-entry unpack buffer
-                    if (rd_vld_q) begin
+                    if (rd_vld_q && (rd_rsp_cnt != 5'h1F))
+                        rd_rsp_cnt <= rd_rsp_cnt + 5'd1;
+                    if (rd_push_buf) begin
                         rd_rsp_buf[rd_buf_wr_ptr] <= rd_dat_q;
                         rd_buf_wr_ptr             <= rd_buf_wr_ptr + 2'd1;
-                        rd_rsp_cnt                <= rd_rsp_cnt + 5'd1;
                     end
 
                     // 3. Unpack 256-bit buffer -> 4 x 64-bit pushes into HDMI Read FIFO
                     if (unpack_word) begin
-                        vid_fifo_wr_en <= !hdmi_blank_reset;
+                        vid_fifo_wr_en <= !hdmi_blank_reset && !vid_fifo_full;
                         case (rd_unpack_sub)
                             2'd0: vid_fifo_wr_data <= rd_rsp_buf[rd_buf_rd_ptr][63:0];
                             2'd1: vid_fifo_wr_data <= rd_rsp_buf[rd_buf_rd_ptr][127:64];
@@ -694,15 +699,15 @@ module lpr_ddr_vfb #(
                     end
 
                     // Track occupancy of 4-entry 256-bit unpack buffer
-                    case ({rd_vld_q, unpack_word && (rd_unpack_sub == 2'd3)})
+                    case ({rd_push_buf, unpack_word && (rd_unpack_sub == 2'd3)})
                         2'b10:   rd_buf_cnt <= rd_buf_cnt + 3'd1;
                         2'b01:   rd_buf_cnt <= rd_buf_cnt - 3'd1;
                         default: rd_buf_cnt <= rd_buf_cnt;
                     endcase
 
-                    // Timeout stops submitting commands. Responses already
-                    // accepted by DDR must drain before the arbiter can switch.
-                    if (!read_burst_open && (rd_rsp_cnt == rd_cmd_cnt) &&
+                    // Timeout stops submitting commands. Drain accepted responses
+                    // (or release on Tier-2 abort / >= extra response) without deadlock.
+                    if (!read_burst_open && ((rd_rsp_cnt >= rd_cmd_cnt) || rd_abort) &&
                         (rd_buf_cnt == 3'd0) && !ddr_rd_valid && !rd_vld_q) begin
                         rd_st <= RD_END;
                     end

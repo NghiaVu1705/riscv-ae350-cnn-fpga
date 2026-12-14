@@ -38,9 +38,15 @@ module tb_snapshot_ahb;
     always @(posedge ddr_clk) begin
         tick<=tick+1'b1;
         response_pipe <= response_pipe << 1;
+        if (reset_n && dut.ddr_mux_cmd_en && !cmd_ready)
+            $fatal(1,"Protocol violation: cmd_en asserted while cmd_ready=0");
+        if (reset_n && dut.ddr_mux_wdata_en && !data_ready)
+            $fatal(1,"Protocol violation: wr_data_en asserted while wr_data_rdy=0");
         if (dut.ddr_mux_cmd_en && cmd_ready) begin
             if (dut.ddr_mux_addr !== expected_addr || dut.ddr_mux_cmd !== {2'b00,!expected_write})
                 $fatal(1,"DDR transaction addr=%h expected=%h cmd=%d write=%d",dut.ddr_mux_addr,expected_addr,dut.ddr_mux_cmd,expected_write);
+            if (expected_write && (!dut.ddr_mux_wdata_en || dut.ddr_mux_wmask[31:16] !== 16'hFFFF))
+                $fatal(1,"AHB write mask/en violation: wdata_en=%b wmask=%h",dut.ddr_mux_wdata_en,dut.ddr_mux_wmask);
             commands <= commands+1;
             if (!expected_write) response_pipe[0]<=1;
         end
@@ -107,8 +113,38 @@ module tb_snapshot_ahb;
         check_access(32'h00fc1ffe,1,2,0); // last pixel
         check_access(32'h00e00018,0,2,0);
         check_access(32'h00001008,1,1,0);
-        check_access(32'h00e00018,1,3,1);
-        $display("PASS: AHB snapshot reads, all banks/quarters/pixel lanes, final pixel and legacy read/write isolation");
+        size=0; check_access(32'h00e00013,1,3,1);
+        size=1; check_access(32'h00e00018,1,3,1);
+        size=2; check_access(32'h0002000c,1,3,1);
+        size=3; check_access(32'h00020018,1,3,1);
+        size=1;
+
+        // Back-to-back pipelined AHB snapshot reads (zero idle cycle between transactions)
+        @(negedge hclk);
+        while (!hready) @(negedge hclk);
+        snapshot_valid=1'b1;
+        snapshot_bank=2'd1;
+        expected_write=1'b0;
+        for (pixel_index = 0; pixel_index < 16; pixel_index = pixel_index + 1) begin
+            expected_addr = 29'h04000000 + (29'd1 * 29'h80000) + (((32'h00e01000 + 2*pixel_index) & 32'h1fffe0)>>2);
+            addr = 32'h00e01000 + 2*pixel_index;
+            write_access = 1'b0;
+            sel = 1'b1;
+            @(posedge hclk);
+            while (!hready) @(posedge hclk);
+            if (pixel_index > 0) begin
+                if (rdata !== PATTERN[(((pixel_index-1)>>2)*64)+:64])
+                    $fatal(1,"Pipelined AHB read mismatch at idx %0d: got %h",pixel_index-1,rdata);
+            end
+            #1;
+        end
+        sel = 1'b0;
+        @(posedge hclk);
+        while (!hready) @(posedge hclk);
+        if (rdata !== PATTERN[(3*64)+:64])
+            $fatal(1,"Final pipelined AHB read mismatch: got %h",rdata);
+
+        $display("PASS: AHB snapshot reads, pipelined back-to-back reads, all banks/quarters/pixel lanes, wmask isolation");
         $finish;
     end
     initial begin

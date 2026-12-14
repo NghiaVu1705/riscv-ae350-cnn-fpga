@@ -152,8 +152,15 @@ static uint32_t ddr3_selftest(uint32_t n_words)
 
 static uint32_t g_weights_ready  = 0u;
 static uint32_t g_last_frame_cnt = 256u;
-static uint32_t g_last_hd_seq = 256u;
+static uint32_t g_last_hd_seq    = 256u;
 static uint32_t g_hd_inferences;
+static uint32_t g_force_bsram    = 0u;
+static uint32_t g_tpg_mode       = 0u;
+
+static uint32_t live_vid_ctrl(void)
+{
+    return g_tpg_mode ? 0x0Cu : (g_force_bsram ? 0x06u : 0x04u);
+}
 
 static int acquire_hd_frame(void)
 {
@@ -218,6 +225,9 @@ static void uart_log_status(void)
     uart_puts(" tmds="); uart_put_u32((vst >> 2) & 1u);
     uart_puts(" cam="); uart_put_u32((vst >> 3) & 1u);
     uart_puts(" hd="); uart_put_u32((vst >> 4) & 1u);
+    uart_puts(" drop="); uart_put_u32((vst >> 5) & 1u);
+    uart_puts(" uf="); uart_put_u32((vst >> 6) & 1u);
+    uart_puts(" fb="); uart_puts(g_tpg_mode ? "tpg" : (g_force_bsram ? "bsram" : "hd"));
     uint32_t sharp = reg_read(VID_REG_SHARP);
     if ((sharp >> 16) == 0x5348u) {
         uart_puts(" sharp="); uart_put_u32(sharp & 3u);
@@ -422,12 +432,27 @@ int main(void)
     led_set(LED3_BIT);
     uart_puts("\r\n=== LPR RISC-V AE350 + FPGA GW5AST-138B (C Bare-Metal) ===\r\n");
     uart_log_status();
-    uart_puts("[LPR-AE350] Ready (115200 8N1). s=status, 0=native, 1=soft, 2=standard.\r\n");
+    uart_puts("[LPR-AE350] Ready (115200 8N1). s=status, 0..2=sharp, b=bsram/hd, t=tpg.\r\n");
 
     for (;;) {
         if ((reg_read(UART_LSR) & UART_LSR_DR) != 0u) {
             uint8_t b0 = (uint8_t)(reg_read(UART_RBR_THR) & 0xFFu);
             if (b0 == 's' || b0 == 'S' || b0 == '?') {
+                uart_log_status();
+                continue;
+            }
+            if (b0 == 'b' || b0 == 'B') {
+                g_force_bsram ^= 1u;
+                g_tpg_mode = 0u;
+                g_last_hd_seq = 256u;
+                reg_write(VID_REG_SNAPSHOT, 0u);
+                reg_write(VID_REG_CTRL, live_vid_ctrl());
+                uart_log_status();
+                continue;
+            }
+            if (b0 == 't' || b0 == 'T') {
+                g_tpg_mode ^= 1u;
+                reg_write(VID_REG_CTRL, live_vid_ctrl());
                 uart_log_status();
                 continue;
             }
@@ -466,14 +491,14 @@ int main(void)
             continue;
         }
 
-        if (g_weights_ready != 0u) {
+        if (g_weights_ready != 0u && !g_tpg_mode) {
             uint32_t vst = reg_read(VID_REG_STATUS);
             if (((vst >> 16) == 0xCA56u) && ((vst & 0x08u) != 0u)) {
                 uint32_t fc = (vst >> 8) & 0xFFu;
                 if (fc != g_last_frame_cnt) {
                     g_last_frame_cnt = fc;
-                    reg_write(VID_REG_CTRL, 0x04u);
-                    int hd = (reg_read(VID_REG_SNAPSHOT) >> 16) == 0x4844u;
+                    reg_write(VID_REG_CTRL, live_vid_ctrl());
+                    int hd = (!g_force_bsram) && ((reg_read(VID_REG_SNAPSHOT) >> 16) == 0x4844u);
                     if (hd) {
                         if (!(vst & 16u) || !acquire_hd_frame()) continue;
                         fc = (reg_read(VID_REG_SNAPSHOT) >> 8) & 255u;
@@ -483,11 +508,11 @@ int main(void)
                         }
                         g_last_hd_seq = fc;
                     } else {
-                        reg_write(VID_REG_CTRL, 0x05u);
+                        reg_write(VID_REG_CTRL, live_vid_ctrl() | 0x01u);
                         volatile uint8_t *vfb = (volatile uint8_t *)VID_FB_BASE;
                         uint8_t *dst = (uint8_t *)DDR_IMG_320x240_ADDR;
                         for (uint32_t i = 0; i < 76800u; i++) dst[i] = vfb[i];
-                        reg_write(VID_REG_CTRL, 0x04u);
+                        reg_write(VID_REG_CTRL, live_vid_ctrl());
                     }
                     run_lpr_pipeline(0, CMD_RUN_LPR, 0, fc, hd);
                 }

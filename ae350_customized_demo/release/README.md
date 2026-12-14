@@ -18,7 +18,9 @@ Script tự động giải nén ra cả `ae350_customized_demo/release/ae350_cus
 | Thứ tự | Start Address | Operation trên Gowin Programmer | Tệp nạp | Kích thước | Checksum / Vai trò |
 |:---:|---|---|---|---:|---|
 | **1** | **`0x000000`** | `exFlash Erase,Program Arora V` | `ae350_customized_demo/release/ae350_customized_demo.fs` | `42.303.589 B` | `UserCode / CheckSum = 0xA4C6` (SoC AE350 + CNN 16×9 PE + 720p60 DDR3 VFB + 3×3 Sharpen + Dual-HDMI OSD) |
-| **2** | **`0x600000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `ae350_customized_demo/release/lpr_ae350_app.bin` *(Python→RV32IM)*<br>*(hoặc `lpr_firmware_c.bin` — C bare-metal)* | `34.527 B`<br>*(`7.496 B`)* | Firmware XIP `@ 0x8000_0000` (Standalone Cam→HDMI + HIL UART2 + Terminal Log `115200 8N1`) |
+| **2** | **`0x600000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `ae350_customized_demo/release/lpr_ae350_app.bin` *(Python→RV32IM)*<br>*(hoặc `lpr_firmware_c.bin` — C bare-metal)* | `35.898 B`<br>*(`7.752 B`)* | Firmware XIP `@ 0x8000_0000` (Standalone Cam→HDMI + HIL UART2 + Terminal Log `115200 8N1`) |
 | **3** | **`0x700000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `Data/Models/lpr_weights.bin` | `222.848 B` | Ảnh trọng số kép `LPRW v1.0` (`PlateNet-T+` + `PlateOCR_CTC`) |
 
-> Sau khi nạp đủ 3 phân vùng, **rút cáp/bật lại nguồn** (power-cycle), mở Terminal Serial (`115200 8N1`) trên cổng USB-C `JTAG|UART` (`P15/N16`): nhấn `s` để xem trạng thái phần cứng, nhấn `0`/`1`/`2` để chuyển chế độ lọc nét 3×3 (`native` / `1/8` / `1/4`).
+> Sau khi nạp đủ 3 phân vùng, **rút cáp/bật lại nguồn** (power-cycle), mở Terminal Serial (`115200 8N1`) trên cổng USB-C `JTAG|UART` (`P15/N16`): nhấn `s` để xem trạng thái phần cứng (`drop`, `uf`), nhấn `0`/`1`/`2` để chuyển chế độ lọc nét 3×3 (`native` / `1/8` / `1/4`), nhấn `t` để bật/tắt bảng sọc màu kiểm tra HDMI (`TPG`).
+>
+> **Lưu ý khi cập nhật sửa lỗi RTL (`lpr_ddr_vfb.v` / `gw_ahb_ddr3.v`):** Chạy `make fpga` trên Terminal máy có license Gowin EDA để tổng hợp lại `.fs` mới (script `build_fpga.sh` tự động cập nhật `release/ae350_customized_demo.fs.gz`, `SHA256SUMS` và chép sang `~/Desktop/Nap_Board_LPR_AE350/1_0x000000_ae350_customized_demo.fs`), sau đó nạp lại phân vùng `0x000000` và `0x600000`.

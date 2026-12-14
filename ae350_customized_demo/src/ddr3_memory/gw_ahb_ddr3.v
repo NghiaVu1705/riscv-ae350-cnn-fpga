@@ -1,15 +1,14 @@
-//********************************************************************
-//
-//      Copyright ©2014-2023 Gowin Semiconductor Corporation.
-//                      All rights reserved.
-//
-// <File>     : gw_ahb_ddr3.v
-// <Author>   : EMB
-// <Function> : Gowin AHB interface of DDR3 memory controller
-// <Version>  : 1.0
-// <Date>     : 2023
-//
-//********************************************************************
+// =============================================================================
+// File     : gw_ahb_ddr3.v
+// Function : 3-Lane DDR3 Arbiter (AE350 AHB64 + 720p60 HDMI VFB_RD + OV5640 VFB_WR)
+//            with a clean 4-Phase Level-Req / Level-Ack Asynchronous CDC AHB-Lite
+//            Bridge between HCLK (50 MHz) and ddr_clk (100 MHz).
+//            - Preserves exact Gowin DDR3_Memory_Interface_Top hierarchy for .cst/.sdc
+//            - Enforces >=2-cycle inter-command/inter-lane UI settle matching gw_cmd0
+//            - Fixes upper-128-bit write byte mask ({16'hFFFF, req_wmask16_h})
+//            - Eliminates all unsynchronized HCLK <-> ddr_clk crossings
+// =============================================================================
+`timescale 1ns/1ps
 
 //-------------------------------- gw_ahb_ddr3_top -------------------------------//
 module gw_ahb_ddr3_top
@@ -20,7 +19,7 @@ module gw_ahb_ddr3_top
     input   wire            DDR3_RSTN,          // Reset
     input   wire            DDR3_LOCK,          // PLL lock
     output  wire            DDR3_STOP,          // PLL stop
-    output 	wire            DDR3_INIT,          // Initialized
+    output  wire            DDR3_INIT,          // Initialized
     output  wire    [2:0]   DDR3_BANK,
     output  wire            DDR3_CS_N,
     output  wire            DDR3_RAS_N,
@@ -74,7 +73,6 @@ module gw_ahb_ddr3_top
     input   wire    [255:0] VFB_WR_DATA
 );
 
-// gw_ahb_ddr3 instantiation
 gw_ahb_ddr3 u_gw_ahb_ddr3
 (
     .memory_clk                (DDR3_MEMORY_CLK),
@@ -138,19 +136,11 @@ gw_ahb_ddr3 u_gw_ahb_ddr3
 endmodule
 
 
-
-
-
-
-
-
-
-
 //-------------------------------------- gw_ahb_ddr3 --------------------------------//
 module gw_ahb_ddr3
 #(
-    parameter   LANE_NUM         =  3 ,
-    parameter   BRUST_MODE       =  16, //32,//64,//16
+    parameter   LANE_NUM         =  3,
+    parameter   BRUST_MODE       =  16,
     parameter   ADDR_WIDTH       =  32,
     parameter   DATA_WIDTH       =  32,
     parameter   BRUST_COUNT      =  20
@@ -160,7 +150,7 @@ module gw_ahb_ddr3
     input                       pll_lock,
     output                      pll_stop,
     input                       rst_n,
-    // AHB bus I/F
+    // AHB bus I/F (HCLK 50 MHz domain)
     input                       HCLK,
     input                       HRESETN,
     input                       HREADY,
@@ -201,7 +191,7 @@ module gw_ahb_ddr3
     input                       vfb_rd_req,
     input                       vfb_urgent,
     input                       vfb_snapshot_valid,
-    input             [1:0]     vfb_snapshot_bank,
+    input             [1 : 0]   vfb_snapshot_bank,
     output                      vfb_rd_grant,
     input                       vfb_rd_done,
     input                       vfb_rd_cmd_en,
@@ -217,1027 +207,481 @@ module gw_ahb_ddr3
     input            [255 : 0]  vfb_wr_data
 );
 
+    // =========================================================================
+    // Arbiter State Encodings (ddr_clk 100 MHz domain)
+    // =========================================================================
+    localparam [3:0] IDLE               = 4'd0;
+    localparam [3:0] SELECT_LANE        = 4'd1;
+    localparam [3:0] SELECT_LANE_WAIT_1 = 4'd2;
+    localparam [3:0] SELECT_LANE_CHK    = 4'd4;
+    localparam [3:0] LPDDR_AHB          = 4'd10;
+    localparam [3:0] LPDDR_VFB_RD       = 4'd11;
+    localparam [3:0] LPDDR_VFB_WR       = 4'd12;
 
-/////////////////////////////////////////////////////
-// Parameter definitions
-localparam [3: 0]  IDLE               = 4'd0;
-localparam [3: 0]  SELECT_LANE        = 4'd1;
-localparam [3: 0]  SELECT_LANE_WAIT_1 = 4'd2;
-localparam [3: 0]  SELECT_LANE_WAIT_2 = 4'd3;
-localparam [3: 0]  SELECT_LANE_CHK    = 4'd4;
-localparam [3: 0]  LPDDR_WRITING_1    = 4'd5;
-localparam [3: 0]  LPDDR_WRITING_2    = 4'd6;
-localparam [3: 0]  LPDDR_READING      = 4'd7;
-localparam [3: 0]  LPDDR_WR_END       = 4'd8;
-localparam [3: 0]  LPDDR_RD_END       = 4'd9;
-localparam [3: 0]  LPDDR_AHB          = 4'd10;
-localparam [3: 0]  LPDDR_VFB_RD       = 4'd11;
-localparam [3: 0]  LPDDR_VFB_WR       = 4'd12;
+    // =========================================================================
+    // DDR3 PHY / Controller UI Wires (preserved names for testbench & SDC)
+    // =========================================================================
+    wire         ddr_clk;
+    wire         lpddr_cmd_ready;
+    wire         lpddr_data_ready;
+    wire [255:0] lpddr_rd_data_256;
+    wire         lpddr_rd_valid;
+    wire         lpddr_rd_end;
 
+    reg  [3:0]   c_status;
+    reg  [3:0]   n_status;
 
-/////////////////////////////////////////////////////
-// Register definitions
-reg                 [3 : 0] c_status;
-reg                 [3 : 0] n_status;
+    // =========================================================================
+    // 1. AHB-Lite Slave + 4-Phase CDC Initiator (HCLK 50 MHz domain)
+    //    Multi-bit payload registers (req_addr_h, req_write_h, req_wdata_h,
+    //    req_wmask16_h) settle for >=1 full HCLK cycle (20 ns) BEFORE req_h
+    //    rises, guaranteeing skew-free capture across asynchronous clocks.
+    // =========================================================================
+    localparam [2:0] H_IDLE     = 3'd0;
+    localparam [2:0] H_SETUP    = 3'd1;
+    localparam [2:0] H_WLAUNCH  = 3'd2;
+    localparam [2:0] H_WAIT_ACK = 3'd3;
+    localparam [2:0] H_WAIT_CLR = 3'd4;
 
-reg                         wr_req;
-reg                         rd_req;
-reg                         ahb_req;
-reg                         wr_data_end;
-reg                         rd_data_end;
-reg                         ahb_end;
+    reg  [2:0]  h_state;
+    reg         hready_r;
+    reg  [63:0] hrdata_r;
+    reg         req_h;
+    reg  [31:0] req_addr_h;
+    reg         req_write_h;
+    reg  [2:0]  req_size_h;
+    reg  [63:0] req_wdata_h;
+    reg  [15:0] req_wmask16_h;
 
-// DDR Signals
-reg                [31 : 0] cmd_addr;
-reg               [127 : 0] wr_data;
-wire              [127 : 0] lpddr_rd_data;
-wire                        lpddr_rd_valid;
-wire                        lpddr_rd_end;
-reg                [15 : 0] lpddr_wdata_mask;
+    reg         ack_ddr;
+    reg  [63:0] rsp_rdata64_ddr;
 
-reg                         lpddr_cmd_en;
-reg                         lpddr_cmd;
-wire                        lpddr_cmd_ready;
-wire                        lpddr_data_ready;
-reg                         lpddr_wdata_en;
-reg                         lpddr_wdata_end;
+    (* syn_preserve = 1 *) reg ack_h_s1;
+    (* syn_preserve = 1 *) reg ack_h_s2;
 
-// DDR work signals
-reg                         lpddr_ready;
-reg                 [7 : 0] lpddr_ready_cnt;
-reg                 [7 : 0] lpddr_data_end_cnt;
+    // Gowin DDR3 wr_data_mask: 1 = masked (protect byte), 0 = write byte.
+    function [15:0] calc_ahb_wmask16;
+        input [2:0] sz;
+        input [3:0] addr_lo;
+        reg   [7:0] lane8;
+        begin
+            case (sz)
+                3'b000: lane8 = ~(8'h01 << addr_lo[2:0]);
+                3'b001: begin
+                    case (addr_lo[2:1])
+                        2'b00: lane8 = 8'b1111_1100;
+                        2'b01: lane8 = 8'b1111_0011;
+                        2'b10: lane8 = 8'b1100_1111;
+                        2'b11: lane8 = 8'b0011_1111;
+                    endcase
+                end
+                3'b010:  lane8 = addr_lo[2] ? 8'b0000_1111 : 8'b1111_0000;
+                default: lane8 = 8'b0000_0000; // 64-bit write (3'b011)
+            endcase
+            calc_ahb_wmask16 = addr_lo[3] ? {lane8, 8'hFF} : {8'hFF, lane8};
+        end
+    endfunction
 
-// AHB bus signals
-wire                        lpddr_ahb_end;
-wire                        lpddr_ahb_req;
-wire               [31 : 0] lpddr_addr_ahb;
-wire                        lpddr_cmd_en_ahb;
-wire                        lpddr_cmd_ahb;
-wire                        lpddr_wdata_en_ahb;
-wire                        lpddr_wdata_end_ahb;
-wire              [127 : 0] lpddr_wr_data_ahb;
-reg               [127 : 0] rd_data_lpddr_ahb;
-reg                         rd_valid_p_ahb;
-wire               [15 : 0] lpddr_wdata_mask_ahb;
+    always @(posedge HCLK or negedge HRESETN) begin
+        if (!HRESETN) begin
+            ack_h_s1      <= 1'b0;
+            ack_h_s2      <= 1'b0;
+            h_state       <= H_IDLE;
+            hready_r      <= 1'b1;
+            hrdata_r      <= 64'd0;
+            req_h         <= 1'b0;
+            req_addr_h    <= 32'd0;
+            req_write_h   <= 1'b0;
+            req_size_h    <= 3'd0;
+            req_wdata_h   <= 64'd0;
+            req_wmask16_h <= 16'hFFFF;
+        end else begin
+            ack_h_s1 <= ack_ddr;
+            ack_h_s2 <= ack_h_s1;
 
+            case (h_state)
+                H_IDLE: begin
+                    req_h <= 1'b0;
+                    if (HSEL && HREADY && HTRANS[1]) begin
+                        req_addr_h  <= HADDR;
+                        req_write_h <= HWRITE;
+                        req_size_h  <= HSIZE;
+                        hready_r    <= 1'b0;
+                        h_state     <= H_SETUP;
+                    end else begin
+                        hready_r <= 1'b1;
+                    end
+                end
 
-// AHB-lane valid/ready hold latches (forward declarations for arbiter FSM)
-reg                         ahb_cmd_pend;
-reg                         ahb_dat_pend;
-reg                         ahb_cmd_q;
-reg                [28 : 0] ahb_addr_q;
-reg                 [1 : 0] ahb_read_quarter_q;
-reg               [127 : 0] ahb_wdata_q;
-reg                [15 : 0] ahb_wmask_q;
+                H_SETUP: begin
+                    // First cycle of AHB data phase: HWDATA is now valid for writes.
+                    if (req_write_h) begin
+                        req_wdata_h   <= HWDATA;
+                        req_wmask16_h <= calc_ahb_wmask16(req_size_h, req_addr_h[3:0]);
+                        h_state       <= H_WLAUNCH;
+                    end else begin
+                        // req_addr_h / req_write_h have already been stable for 1 HCLK
+                        req_h   <= 1'b1;
+                        h_state <= H_WAIT_ACK;
+                    end
+                end
 
-//////////////////////////////////////////////////////////
-//================= Need User Define ===================//
-// LANE 0 WRITE Signal
-reg                         rst_n_d1;
-reg                         rst_n_d2;
-reg                         lpddr_rst_n;
-wire                        ddr_clk;
+                H_WLAUNCH: begin
+                    // req_wdata_h / req_wmask16_h have now been stable for 1 HCLK
+                    req_h   <= 1'b1;
+                    h_state <= H_WAIT_ACK;
+                end
 
-always @ (posedge ddr_clk or negedge rst_n) begin
-    if(!rst_n) begin
-        rst_n_d1    <= 1'b0;
-        rst_n_d2    <= 1'b0;
-        lpddr_rst_n <= 1'b0;
-    end 
-    else  begin
-        rst_n_d1    <= 1'b1;
-        rst_n_d2    <= rst_n_d1;
-        lpddr_rst_n <= rst_n_d2;
+                H_WAIT_ACK: begin
+                    if (ack_h_s2) begin
+                        if (!req_write_h)
+                            hrdata_r <= rsp_rdata64_ddr;
+                        req_h   <= 1'b0;
+                        h_state <= H_WAIT_CLR;
+                    end
+                end
+
+                H_WAIT_CLR: begin
+                    if (!ack_h_s2) begin
+                        hready_r <= 1'b1;
+                        h_state  <= H_IDLE;
+                    end
+                end
+
+                default: begin
+                    req_h    <= 1'b0;
+                    hready_r <= 1'b1;
+                    h_state  <= H_IDLE;
+                end
+            endcase
+        end
     end
-end
 
-always @ (posedge ddr_clk or negedge lpddr_rst_n) begin
-    if(!lpddr_rst_n)
-        lpddr_ready <= 1'b0;
-    else if(init_calib_complete)
-        lpddr_ready <= 1'b1;
-    else
-        lpddr_ready <= 1'b0;
-end
+    assign HREADY_O = hready_r;
+    assign HRDATA   = hrdata_r;
+    assign HRESP    = 2'b00;
+    assign HSPLIT   = 16'd0;
 
-// Normal traffic alternates with the CPU. When a video FIFO is close to
-// exhausting its headroom, let it use up to seven bursts per waiting CPU turn.
-reg ahb_turn;
-reg [2:0] video_grants_while_cpu_waits;
-wire      video_done = ((c_status == LPDDR_VFB_RD) && vfb_rd_done) ||
-                       ((c_status == LPDDR_VFB_WR) && vfb_wr_done);
-always @ (posedge ddr_clk or negedge lpddr_rst_n) begin
-    if (!lpddr_rst_n) begin
-        ahb_turn <= 1'b0;
-        video_grants_while_cpu_waits <= 3'd0;
-    end else begin
-        if (c_status == LPDDR_AHB)
-            ahb_turn <= 1'b0;
-        else if (video_done)
-            ahb_turn <= 1'b1;
+    // =========================================================================
+    // 2. ddr_clk Reset, CDC Synchronizers & 3-Lane Arbiter (100 MHz domain)
+    // =========================================================================
+    reg rst_n_d1;
+    reg rst_n_d2;
+    reg lpddr_rst_n;
+    reg lpddr_ready;
 
-        if (!ahb_req || c_status == LPDDR_AHB)
+    always @(posedge ddr_clk or negedge rst_n) begin
+        if (!rst_n) begin
+            rst_n_d1    <= 1'b0;
+            rst_n_d2    <= 1'b0;
+            lpddr_rst_n <= 1'b0;
+        end else begin
+            rst_n_d1    <= 1'b1;
+            rst_n_d2    <= rst_n_d1;
+            lpddr_rst_n <= rst_n_d2;
+        end
+    end
+
+    (* syn_preserve = 1 *) reg [1:0] hresetn_ddr_sync;
+    (* syn_preserve = 1 *) reg       req_d_s1;
+    (* syn_preserve = 1 *) reg       req_d_s2;
+    reg                              vfb_ddr_rstn_r;
+
+    always @(posedge ddr_clk or negedge lpddr_rst_n) begin
+        if (!lpddr_rst_n) begin
+            lpddr_ready      <= 1'b0;
+            hresetn_ddr_sync <= 2'b00;
+            vfb_ddr_rstn_r   <= 1'b0;
+            req_d_s1         <= 1'b0;
+            req_d_s2         <= 1'b0;
+        end else begin
+            lpddr_ready      <= init_calib_complete;
+            hresetn_ddr_sync <= {hresetn_ddr_sync[0], HRESETN};
+            vfb_ddr_rstn_r   <= init_calib_complete & hresetn_ddr_sync[1];
+            if (!init_calib_complete || !hresetn_ddr_sync[1]) begin
+                req_d_s1 <= 1'b0;
+                req_d_s2 <= 1'b0;
+            end else begin
+                req_d_s1 <= req_h;
+                req_d_s2 <= req_d_s1;
+            end
+        end
+    end
+
+    localparam [1:0] AHB_D_CMD     = 2'd0;
+    localparam [1:0] AHB_D_WAIT_RD = 2'd1;
+    localparam [1:0] AHB_D_ACK     = 2'd2;
+    localparam [1:0] AHB_D_DONE    = 2'd3;
+
+    reg [1:0]  ahb_st;
+    reg [1:0]  ahb_read_quarter_q;
+    reg [11:0] ahb_wdog;
+
+    wire ahb_bridge_active = lpddr_ready & hresetn_ddr_sync[1];
+    wire ahb_req_w         = ahb_bridge_active & req_d_s2 & (~ack_ddr);
+    wire ahb_lane_done     = (c_status == LPDDR_AHB) && (ahb_st == AHB_D_DONE);
+
+    // Fair CPU/Video bandwidth sharing: alternate normally, allow up to 7
+    // urgent video bursts per waiting CPU request when FIFOs approach limits.
+    reg       ahb_turn;
+    reg [2:0] video_grants_while_cpu_waits;
+    wire      video_done = ((c_status == LPDDR_VFB_RD) && vfb_rd_done) ||
+                           ((c_status == LPDDR_VFB_WR) && vfb_wr_done);
+
+    always @(posedge ddr_clk or negedge lpddr_rst_n) begin
+        if (!lpddr_rst_n) begin
+            ahb_turn                     <= 1'b0;
             video_grants_while_cpu_waits <= 3'd0;
-        else if (video_done && video_grants_while_cpu_waits != 3'd7)
-            video_grants_while_cpu_waits <= video_grants_while_cpu_waits + 3'd1;
+            c_status                     <= IDLE;
+        end else begin
+            c_status <= n_status;
+
+            if (c_status == LPDDR_AHB)
+                ahb_turn <= 1'b0;
+            else if (video_done)
+                ahb_turn <= 1'b1;
+
+            if (!ahb_req_w || c_status == LPDDR_AHB)
+                video_grants_while_cpu_waits <= 3'd0;
+            else if (video_done && video_grants_while_cpu_waits != 3'd7)
+                video_grants_while_cpu_waits <= video_grants_while_cpu_waits + 3'd1;
+        end
     end
-end
 
-always @ (posedge ddr_clk or negedge lpddr_rst_n) begin
-    if(!lpddr_rst_n)
-        c_status <= IDLE;
-    else
-        c_status <= n_status;
-end
+    always @(*) begin
+        case (c_status)
+            IDLE: begin
+                if (lpddr_ready == 1'b1)
+                    n_status = SELECT_LANE;
+                else
+                    n_status = IDLE;
+            end
 
-always @ (*) begin
-    case (c_status)
-        IDLE: begin
-            if ( lpddr_ready == 1'b1 )
-                n_status = SELECT_LANE;
-            else n_status = IDLE;
-        end
+            // 2-cycle inter-lane settle so DDR3_Memory_Interface_Top's
+            // registered cmd_ready / wr_data_rdy reflect prior lane's commands
+            SELECT_LANE: begin
+                n_status = SELECT_LANE_WAIT_1;
+            end
 
-        SELECT_LANE: begin
-            n_status = SELECT_LANE_CHK;
-        end
+            SELECT_LANE_WAIT_1: begin
+                n_status = SELECT_LANE_CHK;
+            end
 
-        SELECT_LANE_CHK: begin
-            if (ahb_turn && ahb_req && (!vfb_urgent || video_grants_while_cpu_waits == 3'd7)) begin
-                if (lpddr_cmd_ready && lpddr_data_ready)
+            SELECT_LANE_CHK: begin
+                if (!lpddr_ready)
+                    n_status = IDLE;
+                else if (ahb_turn && ahb_req_w && (!vfb_urgent || video_grants_while_cpu_waits == 3'd7))
+                    n_status = LPDDR_AHB;
+                else if (vfb_rd_req && vfb_ddr_rstn_r)
+                    n_status = LPDDR_VFB_RD;
+                else if (vfb_wr_req && vfb_ddr_rstn_r)
+                    n_status = LPDDR_VFB_WR;
+                else if (ahb_req_w)
                     n_status = LPDDR_AHB;
                 else
                     n_status = SELECT_LANE_CHK;
             end
-            else if (vfb_rd_req)
-                n_status = LPDDR_VFB_RD;
-            else if (vfb_wr_req)
-                n_status = LPDDR_VFB_WR;
-            else if (lpddr_cmd_ready && lpddr_data_ready && ahb_req)
-                n_status = LPDDR_AHB;
-            else
+
+            LPDDR_AHB: begin
+                if (ahb_lane_done || !ahb_bridge_active)
+                    n_status = SELECT_LANE;
+                else
+                    n_status = LPDDR_AHB;
+            end
+
+            LPDDR_VFB_RD: begin
+                if (vfb_rd_done || !vfb_ddr_rstn_r)
+                    n_status = SELECT_LANE;
+                else
+                    n_status = LPDDR_VFB_RD;
+            end
+
+            LPDDR_VFB_WR: begin
+                if (vfb_wr_done || !vfb_ddr_rstn_r)
+                    n_status = SELECT_LANE;
+                else
+                    n_status = LPDDR_VFB_WR;
+            end
+
+            default: begin
                 n_status = IDLE;
+            end
+        endcase
+    end
+
+    // =========================================================================
+    // 3. AHB Lane DDR3 Execution & Snapshot Address Overlay (ddr_clk 100 MHz)
+    //    CPU byte offsets in 0x00E0_0000..0x00FF_FFFF index 32-byte RGB565 beats
+    //    in the pinned VFB bank when vfb_snapshot_valid==1 and !req_write_h.
+    // =========================================================================
+    wire is_vfb_rd   = (c_status == LPDDR_VFB_RD);
+    wire is_vfb_wr   = (c_status == LPDDR_VFB_WR);
+    wire is_ahb_lane = (c_status == LPDDR_AHB);
+
+    wire snapshot_read = vfb_snapshot_valid && (!req_write_h) &&
+                         (req_addr_h[31:21] == 11'h007);
+    wire [28:0] ahb_calc_addr = req_write_h
+                              ? {4'b0000, req_addr_h[25:4], 3'b000}
+                              : (snapshot_read
+                                 ? {8'h20, vfb_snapshot_bank, req_addr_h[20:5], 3'b000}
+                                 : {4'b0000, req_addr_h[25:3], 2'b00});
+    wire [1:0]  ahb_calc_qtr  = snapshot_read ? req_addr_h[4:3] : 2'd0;
+
+    // Local ddr_clk payload capture FFs (latched while ahb_req_w=1 before entering
+    // LPDDR_AHB so u_DDR3_Memory_Interface_Top sees 100% STA-timed ddr_clk FFs!)
+    reg         ahb_write_d;
+    reg  [28:0] ahb_addr_d;
+    reg  [63:0] ahb_wdata_d;
+    reg  [15:0] ahb_wmask_d;
+
+    wire ahb_in_cmd    = is_ahb_lane && (ahb_st == AHB_D_CMD) && (!ack_ddr) && ahb_bridge_active;
+    wire ahb_can_fire  = ahb_in_cmd && (ahb_write_d ? (lpddr_cmd_ready && lpddr_data_ready)
+                                                    : lpddr_cmd_ready);
+    wire ahb_cmd_en_w  = ahb_can_fire;
+    wire ahb_wdat_en_w = ahb_can_fire && ahb_write_d;
+
+    always @(posedge ddr_clk or negedge lpddr_rst_n) begin
+        if (!lpddr_rst_n) begin
+            ahb_st             <= AHB_D_CMD;
+            ack_ddr            <= 1'b0;
+            ahb_write_d        <= 1'b0;
+            ahb_addr_d         <= 29'd0;
+            ahb_wdata_d        <= 64'd0;
+            ahb_wmask_d        <= 16'hFFFF;
+            ahb_read_quarter_q <= 2'd0;
+            ahb_wdog           <= 12'd0;
+            rsp_rdata64_ddr    <= 64'd0;
+        end else if (!ahb_bridge_active) begin
+            ahb_st   <= AHB_D_CMD;
+            ack_ddr  <= 1'b0;
+            ahb_wdog <= 12'd0;
+        end else begin
+            if (!req_d_s2)
+                ack_ddr <= 1'b0;
+
+            if (!is_ahb_lane) begin
+                ahb_st   <= AHB_D_CMD;
+                ahb_wdog <= 12'd0;
+                if (ahb_req_w) begin
+                    ahb_write_d        <= req_write_h;
+                    ahb_addr_d         <= ahb_calc_addr;
+                    ahb_read_quarter_q <= ahb_calc_qtr;
+                    ahb_wdata_d        <= req_wdata_h;
+                    ahb_wmask_d        <= req_wmask16_h;
+                end
+            end else begin
+                case (ahb_st)
+                    AHB_D_CMD: begin
+                        if (ack_ddr) begin
+                            ahb_st <= AHB_D_DONE;
+                        end else if (ahb_can_fire) begin
+                            ahb_wdog <= 12'd0;
+                            if (ahb_write_d) begin
+                                ack_ddr <= 1'b1;
+                                ahb_st  <= AHB_D_DONE;
+                            end else begin
+                                ahb_st  <= AHB_D_WAIT_RD;
+                            end
+                        end else if (ahb_wdog == 12'd4095) begin
+                            rsp_rdata64_ddr <= 64'd0;
+                            ahb_st          <= AHB_D_ACK;
+                        end else begin
+                            ahb_wdog <= ahb_wdog + 12'd1;
+                        end
+                    end
+
+                    AHB_D_WAIT_RD: begin
+                        if (lpddr_rd_valid) begin
+                            rsp_rdata64_ddr <= lpddr_rd_data_256[64*ahb_read_quarter_q +: 64];
+                            ahb_st          <= AHB_D_ACK;
+                        end else if (ahb_wdog == 12'd4095) begin
+                            rsp_rdata64_ddr <= 64'd0;
+                            ahb_st          <= AHB_D_ACK;
+                        end else begin
+                            ahb_wdog <= ahb_wdog + 12'd1;
+                        end
+                    end
+
+                    AHB_D_ACK: begin
+                        // rsp_rdata64_ddr has settled for 1 full ddr_clk cycle (10 ns)
+                        ack_ddr <= 1'b1;
+                        ahb_st  <= AHB_D_DONE;
+                    end
+
+                    AHB_D_DONE: begin
+                        ahb_st   <= AHB_D_CMD;
+                        ahb_wdog <= 12'd0;
+                    end
+
+                    default: ahb_st <= AHB_D_CMD;
+                endcase
+            end
         end
-
-        LPDDR_AHB: begin
-            if (ahb_end && !ahb_cmd_pend && !ahb_dat_pend)
-                n_status = SELECT_LANE;
-            else
-                n_status = LPDDR_AHB;
-        end
-
-        LPDDR_VFB_RD: begin
-            if (vfb_rd_done)
-                n_status = SELECT_LANE;
-            else
-                n_status = LPDDR_VFB_RD;
-        end
-
-        LPDDR_VFB_WR: begin
-            if (vfb_wr_done)
-                n_status = SELECT_LANE;
-            else
-                n_status = LPDDR_VFB_WR;
-        end
-
-        default: begin
-            n_status = IDLE;
-        end
-
-    endcase
-end
-
-// Calculate Lane Number & ADDR & Burst Count
-always @(posedge ddr_clk or negedge lpddr_rst_n) begin
-    if(!lpddr_rst_n) begin
-        ahb_end               <= 1'b0;
-        ahb_req               <= 1'b0;
     end
-    else begin
-        ahb_end               <= lpddr_ahb_end;
-        ahb_req               <= lpddr_ahb_req;
-    end
-end
 
-
-// CPU byte offsets index 32-byte RGB565 beats; the native DDR port advances
-// by eight address units per beat. This read overlay leaves regular DDR writes
-// and all transactions outside the pinned 2 MiB window on the legacy path.
-wire snapshot_read = vfb_snapshot_valid && lpddr_cmd_ahb &&
-                     (lpddr_addr_ahb[31:21] == 11'h007);
-wire [28:0] snapshot_addr = {8'h20, vfb_snapshot_bank, lpddr_addr_ahb[20:5], 3'b000};
-
-// AHB-lane valid/ready hold latches: guarantees DDR3 never drops an AHB command or
-// write beat even if cmd_ready/wr_data_rdy deassert right after a VFB burst or tRFC
-always @ (posedge ddr_clk or negedge lpddr_rst_n) begin
-    if (!lpddr_rst_n) begin
-        ahb_cmd_pend <= 1'b0;
-        ahb_dat_pend <= 1'b0;
-        ahb_cmd_q    <= 1'b0;
-        ahb_addr_q   <= 29'd0;
-        ahb_read_quarter_q <= 2'd0;
-        ahb_wdata_q  <= 128'd0;
-        ahb_wmask_q  <= 16'h0000;
-    end else begin
-        if (ahb_cmd_pend && lpddr_cmd_ready)
-            ahb_cmd_pend <= 1'b0;
-        else if ((c_status == LPDDR_AHB) && lpddr_cmd_en_ahb) begin
-            ahb_cmd_pend <= 1'b1;
-            ahb_cmd_q    <= lpddr_cmd_ahb;
-            ahb_addr_q   <= snapshot_read ? snapshot_addr : {4'b0000, lpddr_addr_ahb[25:1]};
-            ahb_read_quarter_q <= snapshot_read ? lpddr_addr_ahb[4:3] : 2'd0;
-        end
-
-        if (ahb_dat_pend && lpddr_data_ready)
-            ahb_dat_pend <= 1'b0;
-        else if ((c_status == LPDDR_AHB) && lpddr_wdata_en_ahb) begin
-            ahb_dat_pend <= 1'b1;
-            ahb_wdata_q  <= lpddr_wr_data_ahb;
-            ahb_wmask_q  <= lpddr_wdata_mask_ahb;
-        end
-    end
-end
-
-// DDR ADDR & Write Data (kept for legacy signal compatibility)
-always @ (posedge ddr_clk or negedge lpddr_rst_n) begin
-    if(!lpddr_rst_n) begin
-        cmd_addr               <= {32{1'b0}};
-        wr_data                <= 'h0000_0000_0000_0000;
-        lpddr_cmd_en           <= 1'b0;
-        lpddr_cmd              <= 1'b0;
-        lpddr_wdata_en         <= 1'b0;
-        lpddr_wdata_end        <= 1'b0;
-    end
-    else begin
-        cmd_addr               <= lpddr_addr_ahb;
-        wr_data                <= lpddr_wr_data_ahb;
-        lpddr_cmd_en           <= lpddr_cmd_en_ahb;
-        lpddr_cmd              <= lpddr_cmd_ahb;
-        lpddr_wdata_en         <= lpddr_wdata_en_ahb;
-        lpddr_wdata_end        <= lpddr_wdata_end_ahb;
-    end
-end
-
-always @ (posedge ddr_clk or negedge lpddr_rst_n) begin
-    if(!lpddr_rst_n)
-        lpddr_wdata_mask        <= 16'h0000;
-    else
-        lpddr_wdata_mask        <= lpddr_wdata_mask_ahb;
-end
-
-// Read Valid & Read Data from DDR (strictly isolated per granted lane)
-wire [255:0] lpddr_rd_data_256;
-// The bridge returns a single 64-bit AHB word. Preserve byte lanes [2:0] for
-// subword reads. The selector is captured with the command, before DDR stalls.
-assign lpddr_rd_data = {lpddr_rd_data_256[127:64],
-                        lpddr_rd_data_256[64*ahb_read_quarter_q +: 64]};
-
-always @ (posedge ddr_clk or negedge lpddr_rst_n) begin
-    if(!lpddr_rst_n) begin
-        rd_valid_p_ahb         <= 1'b0;
-    end
-    else begin
-        rd_valid_p_ahb         <= (c_status == LPDDR_AHB) ? lpddr_rd_valid : 1'b0;
-    end
-end
-
-// 3-Lane DDR3 UI Mux (AHB vs VFB_RD vs VFB_WR)
-wire         is_vfb_rd        = (c_status == LPDDR_VFB_RD);
-wire         is_vfb_wr        = (c_status == LPDDR_VFB_WR);
-wire         is_ahb_lane      = (c_status == LPDDR_AHB);
-
-wire [2:0]   ddr_mux_cmd      = is_vfb_rd ? 3'b001 : (is_vfb_wr ? 3'b000 : {2'b00, ahb_cmd_q});
-wire         ddr_mux_cmd_en   = is_vfb_rd ? vfb_rd_cmd_en : (is_vfb_wr ? vfb_wr_cmd_en : (is_ahb_lane ? ahb_cmd_pend : 1'b0));
-wire [28:0]  ddr_mux_addr     = is_vfb_rd ? vfb_rd_addr   : (is_vfb_wr ? vfb_wr_addr   : ahb_addr_q);
-wire [255:0] ddr_mux_wdata    = is_vfb_wr ? vfb_wr_data   : {128'd0, ahb_wdata_q};
-wire         ddr_mux_wdata_en = is_vfb_wr ? vfb_wr_dat_en : (is_ahb_lane ? ahb_dat_pend : 1'b0);
-wire [31:0]  ddr_mux_wmask    = is_vfb_wr ? 32'h0000_0000 : {16'h0000, ahb_wmask_q};
-
-// Sync HRESETN into ddr_clk so VFB never accesses DDR3 until AE350 exits reset too
-reg [1:0] hresetn_ddr_sync;
-always @ (posedge ddr_clk or negedge lpddr_rst_n) begin
-    if (!lpddr_rst_n)
-        hresetn_ddr_sync <= 2'b00;
-    else
-        hresetn_ddr_sync <= {hresetn_ddr_sync[0], HRESETN};
-end
-
-assign vfb_ddr_clk     = ddr_clk;
-assign vfb_ddr_rstn    = lpddr_rst_n & lpddr_ready & hresetn_ddr_sync[1];
-assign vfb_cmd_ready   = lpddr_cmd_ready;
-assign vfb_wr_data_rdy = lpddr_data_ready;
-assign vfb_rd_grant    = is_vfb_rd;
-assign vfb_wr_grant    = is_vfb_wr;
-assign vfb_rd_valid    = is_vfb_rd ? lpddr_rd_valid : 1'b0;
-assign vfb_rd_data     = lpddr_rd_data_256;
-
-
-// DDR3_Memeory_Interface_Top instantiation
-DDR3_Memory_Interface_Top u_DDR3_Memory_Interface_Top
-(
-    .clk                     (ddr_clk_in),
-    .pll_stop                (pll_stop),
-    .memory_clk              (memory_clk),
-    .pll_lock                (pll_lock),
-    .rst_n                   (rst_n),
-    .cmd_ready               (lpddr_cmd_ready),
-    .cmd                     (ddr_mux_cmd),
-    .cmd_en                  (ddr_mux_cmd_en),
-    .addr                    (ddr_mux_addr),
-    .wr_data_rdy             (lpddr_data_ready),
-    .wr_data                 (ddr_mux_wdata),
-    .wr_data_en              (ddr_mux_wdata_en),
-    .wr_data_end             (ddr_mux_wdata_en),
-    .wr_data_mask            (ddr_mux_wmask),
-    .rd_data                 (lpddr_rd_data_256),
-    .rd_data_valid           (lpddr_rd_valid),
-    .rd_data_end             (lpddr_rd_end),
-    .sr_req                  (1'b0),
-    .ref_req                 (1'b0),
-    .sr_ack                  (),
-    .ref_ack                 (),
-    .init_calib_complete     (init_calib_complete),
-    .clk_out                 (ddr_clk),
-    .ddr_rst                 (),
-    .burst                   (1'b1),
-    .O_ddr_addr              (ddr_addr),
-    .O_ddr_ba                (ddr_ba),
-    .O_ddr_cs_n              (ddr_cs_n),
-    .O_ddr_ras_n             (ddr_ras_n),
-    .O_ddr_cas_n             (ddr_cas_n),
-    .O_ddr_we_n              (ddr_we_n),
-    .O_ddr_clk               (ddr_ck),
-    .O_ddr_clk_n             (ddr_ck_n),
-    .O_ddr_cke               (ddr_cke),
-    .O_ddr_odt               (ddr_odt),
-    .O_ddr_reset_n           (ddr_reset_n),
-    .O_ddr_dqm               (ddr_dm),
-    .IO_ddr_dq               (ddr_dq),
-    .IO_ddr_dqs              (ddr_dqs),
-    .IO_ddr_dqs_n            (ddr_dqs_n)
-);
-
-
-// ddr3_memory_and_ahb_bus instantiation
-ddr3_memory_and_ahb_bus u_ddr3_memory_and_ahb_bus
-(
-    .lpddr_clk         (ddr_clk),
-    .rst_n             (rst_n&init_calib_complete & HRESETN),
-    .c_status          (c_status),
-    .n_status          (n_status),
-    .lpddr_rdata       (lpddr_rd_data),
-    .rd_valid_p        (rd_valid_p_ahb),
-    .lpddr_wr_data     (lpddr_wr_data_ahb),
-    .lpddr_addr        (lpddr_addr_ahb),
-    .lpddr_cmd         (lpddr_cmd_ahb),
-    .lpddr_cmd_en      (lpddr_cmd_en_ahb),
-    .lpddr_cmd_ready   (lpddr_cmd_ready),
-    .lpddr_data_ready  (lpddr_data_ready),
-    .lpddr_wdata_en    (lpddr_wdata_en_ahb),
-    .lpddr_wdata_end   (lpddr_wdata_end_ahb),
-    .lpddr_wdata_mask  (lpddr_wdata_mask_ahb),
-    .ahb_end           (lpddr_ahb_end),
-    .ahb_req           (lpddr_ahb_req),
-    .HCLK              (HCLK),
-    .HRESETN           (HRESETN),
-    .HSEL              (HSEL),
-    .HREADY            (HREADY),
-    .HADDR             (HADDR),
-    .HSIZE             (HSIZE),
-    .HWRITE            (HWRITE),
-    .HTRANS            (HTRANS),
-    .HBURST            (HBURST),
-    .HWDATA            (HWDATA),
-    .HREADY_O          (HREADY_O),
-    .HRESP             (HRESP),
-    .HRDATA            (HRDATA),
-    .HSPLIT            (HSPLIT)
-);
-
-endmodule
-
-
-
-
-
-
-
-
-
-
-//--------------------------------------- ddr3_memory_and_ahb_bus -----------------------------------//
-module ddr3_memory_and_ahb_bus
-(
-    lpddr_clk,
-    rst_n,
-    c_status,
-    n_status,
-    lpddr_wr_data,
-    lpddr_addr, 
-    lpddr_cmd,
-    lpddr_cmd_en,
-    lpddr_cmd_ready,
-    lpddr_data_ready,
-    lpddr_wdata_en,
-    lpddr_wdata_end,
-    lpddr_wdata_mask,
-    lpddr_rdata,
-    rd_valid_p,
-    ahb_end,
-    ahb_req,
-    HCLK,
-    HRESETN,
-    HSEL,
-    HREADY,
-    HADDR,
-    HSIZE,
-    HWRITE,
-    HTRANS,
-    HBURST,
-    HWDATA,
-    HREADY_O,
-    HRESP,
-    HRDATA,
-    HSPLIT
-);
-
-
-input                              lpddr_clk;
-input                              rst_n;
-input                      [3 : 0] c_status;
-input                      [3 : 0] n_status;
-input                    [127 : 0] lpddr_rdata;
-output                   [127 : 0] lpddr_wr_data;
-output                    [31 : 0] lpddr_addr;
-input                              rd_valid_p;
-output                             lpddr_cmd;
-output                             lpddr_cmd_en;
-input                              lpddr_cmd_ready;
-input                              lpddr_data_ready;
-output  reg                        lpddr_wdata_en;
-output  reg                        lpddr_wdata_end;
-output                    [15 : 0] lpddr_wdata_mask;
-output  reg                        ahb_end;
-output  reg                        ahb_req;
-input                              HCLK;
-input                              HRESETN;
-input                              HREADY;
-input                              HSEL;
-input                     [31 : 0] HADDR;
-input                      [2 : 0] HSIZE;
-input                              HWRITE;
-input                      [1 : 0] HTRANS;
-input                      [2 : 0] HBURST;
-input                     [63 : 0] HWDATA;
-output                             HREADY_O;
-output                     [1 : 0] HRESP;
-output                    [15 : 0] HSPLIT;
-output                    [63 : 0] HRDATA;
- 
-
-localparam [4 : 0]  IDLE               = 4'd0;
-localparam [4 : 0]  SELECT_LANE        = 4'd1;
-localparam [4 : 0]  SELECT_LANE_WAIT_1 = 4'd2;
-localparam [4 : 0]  SELECT_LANE_WAIT_2 = 4'd3;
-localparam [4 : 0]  SELECT_LANE_CHK    = 4'd4;
-localparam [4 : 0]  LPDDR_WRITING_1    = 4'd5;
-localparam [4 : 0]  LPDDR_WRITING_2    = 4'd6;
-localparam [4 : 0]  LPDDR_READING      = 4'd7;
-localparam [4 : 0]  LPDDR_WR_END       = 4'd8;
-localparam [4 : 0]  LPDDR_RD_END       = 4'd9;
-localparam [4 : 0]  LPDDR_AHB          = 4'd10;
-
-// AHB ops
-// HBURST
-localparam [2 : 0]  SINGLE = 0; 
-localparam [2 : 0]  INCR   = 1;
-localparam [2 : 0]  WRAP4  = 2;
-localparam [2 : 0]  INCR4  = 3;
-localparam [2 : 0]  WRAP8  = 4;
-localparam [2 : 0]  INCR8  = 5;
-localparam [2 : 0]  WRAP16 = 6;
-localparam [2 : 0]  INCR16 = 7;
-// HTRANS
-localparam [1 : 0]  BUSY   = 1;
-localparam [1 : 0]  NONSEQ = 2;
-localparam [1 : 0]  SEQ    = 3;
-localparam [3 : 0]  S_VLD_CNT = 1;
-localparam [3 : 0]	WR_DLY = 4;
-
-// Registers
-reg              hready;
-wire             hsel;
-reg              hsel_r;
-
-reg      [1 : 0] hwrite_d;
-reg              hwrite_r;
-reg     [31 : 0] haddr_r;
-reg     [31 : 0] haddr_wr;
-reg      [2 : 0] hsize_r /*syntheis preserve=1*/;
-reg      [1 : 0] htrans_r;
-reg      [2 : 0] hburst_r;
-
-reg              fifo_wr;
-wire             Almost_Full;
-
-reg    [167 : 0] fifo_wdata;
-
-reg              fifo_rd;
-wire   [167 : 0] Q;
-
-reg     [31 : 0] app_addr;
-reg              app_cmd;
-reg              app_cmd_en;
-reg    [127 : 0] app_wdata;
-reg      [7 : 0] app_mask;
-reg              app_wdf_en;
-reg              app_wdf_end;
-wire   [127 : 0] ddr_rd_data;
-
-reg      [4 : 0] ddr_pstate;
-reg      [4 : 0] ddr_nstate;
-
-
-wire             ddr_rst;
-wire             lpddr_clk;
-wire             rdfifo_empty;
-wire    [63 : 0] ahb_rd_o;
-reg    [127 : 0] hrdata_reg;
-wire             cmd_ready;
-wire             wr_data_rdy;
-
-reg              ahbr_flag,ahbw_flag;
-reg              ahbr_start,ahbw_start;
-reg              ahbr_end_flag;
-wire             ahbw_end_flag;
-reg              ahbr_cmd_flag;
-
-reg              ahbw_single;
-reg              ahbw_incr16;
-reg      [6 : 0] ahbw_incr16_cnt;
-reg              ahbr_single;
-reg              ahbr_incr16;
-reg      [6 : 0] ahbr_cnt;
-reg              ahbr_op;
-reg              data_valid_dly;
-reg              data_valid;
-wire     [4 : 0] addr_wrap;
-wire    [15 : 0] ahb_mask_d0;
-wire    [15 : 0] ahb_mask_d1;
-
-reg      [1 : 0] ahb_mask_2word;
-reg      [7 : 0] ahb_mask_word;
-reg      [7 : 0] ahb_mask_byte;
-reg      [7 : 0] ahb_mask_halfword;
-
-reg      [2 : 0] valid_cnd;
-reg     [63 : 0] adata_datal0;
-reg      [4 : 0] ddr_burstrd_cnt;
-
-reg              wr_end;
-reg              rd_end;
-reg     [63 : 0] lpddr_rdata_d;
-wire   [127 : 0] lpddr_rdata_buf;
-
-reg	     [3 : 0] beat_cnt;
-reg              hwr_en;
-reg              hrd_en;
-
-// wr fifo
-reg      [3 : 0] wr_cnt;
-wire             fifo_ahb_wr_wren;
-wire             fifo_ahb_wr_rden;
-wire   [127 : 0] fifo_ahb_wr_data;
-wire   [127 : 0] fifo_ahb_rd_data;
-wire             fifo_wr_empty;
-wire             fifo_wr_full;
-wire    [63 : 0] ahb_wr_data_q;
-wire    [31 : 0] ahb_wr_addr_q;
-wire    [15 : 0] ahb_wr_mask_q;
-
-wire             hwrite_buf_wren;
-reg	             hwrite_buf_rden;
-wire             hwrite_buf_afull;
-wire             hwrite_buf_empty;
-wire             hwrite_buf_full;
-wire   [127 : 0] hwrite_buf_data_in;
-wire   [127 : 0] hwrite_buf_data_out;
-wire    [31 : 0] haddr_q;
-wire    [63 : 0] hwdata_q;
-wire    [ 2 : 0] hsize_q /*syntheis preserve=1*/;
-
-// rd fifo
-wire             fifo_rd_empty;
-wire             fifo_rd_full;
-reg              fifo_ahb_rd_rden;
-reg      [3 : 0] fifo_ahb_rd_cnt;
-
-// AHB logics
-wire             hwrite_s,hread_s;
-wire             hwrite_neg;
-  
-assign hsel       = HREADY & HSEL & HTRANS[1];
-assign hwrite_s   =  HWRITE & hsel;
-assign hread_s    = !HWRITE & hsel;
-assign hwrite_neg = !hwrite_d[0] & hwrite_d[1];
-
-always @(posedge HCLK or negedge HRESETN) begin
-    if(!HRESETN)
-        hwrite_d <= 'b0;
-    else 
-        hwrite_d <= {hwrite_d[0],hwrite_s};
-end
-
-always @(posedge HCLK or negedge HRESETN) begin
-    if(!HRESETN)
-        haddr_r  <= 'b0;
-    else if(hread_s && !ahbr_start && !ahbr_flag)
-        haddr_r  <= HADDR ;
-    else
-        haddr_r  <= haddr_r;
-end
-
-always @(posedge HCLK or negedge HRESETN) begin
-    if(!HRESETN)
-        haddr_wr  <= 'b0;
-    else if(hwrite_s)
-        haddr_wr  <= HADDR ;
-    else
-        haddr_wr  <= haddr_wr;
-end
-
-always @(posedge HCLK or negedge HRESETN) begin
-    if(!HRESETN)
-        ahbr_flag <= 1'b0;
-    else if(ahb_req && !ahbw_single)
-        ahbr_flag <= 1'b0;
-    else if(HREADY & HSEL & !HWRITE & (HTRANS[1] == 1'b1))
-        ahbr_flag <= 1'b1;
-end
-
-always @(posedge HCLK or negedge HRESETN) begin
-    if(!HRESETN)
-        ahbr_start <= 1'b0;
-    else if(ahbr_cmd_flag)
-        ahbr_start <= 1'b0;
-    else if(ahbr_single & ahbr_flag)
-        ahbr_start <= 1'b1;
-end
-
-always @(posedge HCLK or negedge HRESETN) begin
-    if(!HRESETN)
-        hsize_r <= 1'b0;
-    else if(hsel) 
-        hsize_r <= HSIZE ;
-    else  
-        hsize_r <= hsize_r;
-end
-  
-always @(posedge HCLK or negedge HRESETN) begin
-    if(!HRESETN)
-        ahbw_single <= 1'b0;
-    else if(ahb_end)
-        ahbw_single <= 1'b0;
-    else if(!ahbw_single & !fifo_wr_empty & !ahbr_flag & !ahbr_single & !ahb_end)  //only 1 op allowed
-        ahbw_single <= 1'b1;
-end
-
-always @(posedge HCLK or negedge HRESETN) begin
-    if(!HRESETN)
-        ahbr_single <= 1'b0;
-    else if(ahbr_single & data_valid & (fifo_ahb_rd_cnt > S_VLD_CNT))
-        ahbr_single <= 1'b0;
-    else if(!ahbw_single & !ahbr_single & ahbr_flag & !ahb_end)
-        ahbr_single <= 1'b1;
-end
-
-always @(posedge HCLK or negedge HRESETN) begin
-    if (!HRESETN)
-        hready <= 1'b1;
-    else if(HREADY & HSEL & !HWRITE & (HTRANS[1] == 1'b1))  // single read
-        hready <= 1'b0;//!Almost_Full;
-    else if(ahbr_flag)
-        hready <= 1'b0;
-    else if(ahbr_single && data_valid)
-        hready <= (fifo_ahb_rd_cnt==S_VLD_CNT+1);
-    else if(ahb_end & ahbw_single)
-        hready <= !Almost_Full && !hwrite_buf_afull;
-    else if(HREADY & HSEL & HWRITE & (HTRANS[1] == 1'b1))   // single write
-        hready <= 1'b0;
-end
-
-
-// to ddr ui
-reg        app_cmd_a;
-reg        app_cmd_c;
-reg [2:0]  app_cmd_d;
-wire       lpddr_cmd_en_c;
-wire       lpddr_cmd_en_d;
-
-// DDR CMD 
-always @ (posedge lpddr_clk or negedge rst_n) begin
-    if(!rst_n)
-        app_cmd  <= 1'b0;
-    else if(ahb_end)
-        app_cmd <= 1'b0;
-    else if(ahbw_single)
-        app_cmd <= 1'b0;
-    else if(ahbr_single)
-        app_cmd <= 1'b1;
-end
-
-assign lpddr_cmd = app_cmd;
-
-always @ (posedge lpddr_clk or negedge rst_n) begin
-    if(!rst_n)
-        ahb_req <= 1'b0;
-    else if(ahb_end && !ahbr_single && !ahbw_single)
-        ahb_req <= 1'b0;
-    else if(!ahb_end &&  !fifo_wr_empty)
-        ahb_req <= 1'b1;
-    else if(ahbr_single && !ahb_end)
-        ahb_req <= 1'b1;
-end
-
-always @ (posedge lpddr_clk or negedge rst_n) begin
-    if(!rst_n)
-        app_cmd_a <= 1'b0;
-    else if(ahb_end)
-        app_cmd_a <= 1'b0 ;
-    else if(ahb_req && (c_status == LPDDR_AHB))
-        app_cmd_a <= 1'b1;
-end
-
-always @ (posedge lpddr_clk or negedge rst_n) begin
-    if(!rst_n)
-       app_cmd_c  <= 1'b0;
-    else if(!app_cmd_a || (c_status != LPDDR_AHB))
-       app_cmd_c  <= 1'b0;
-    else if(app_cmd_a && lpddr_cmd_ready && lpddr_data_ready && c_status == LPDDR_AHB)
-       app_cmd_c  <= 1'b1;
-end
-
-always @ (posedge lpddr_clk or negedge rst_n) begin
-    if(!rst_n)
-       app_cmd_d  <= 2'b0;
-    else 
-       app_cmd_d[2:0]  <= {app_cmd_d[1:0] ,app_cmd_c};
-end
-
-assign lpddr_cmd_en_c = app_cmd_c & (~app_cmd_d[0]);
-assign lpddr_cmd_en_d = app_cmd_d[0] & (~app_cmd_d[1]);
-assign lpddr_cmd_en   = app_cmd_d[1] & (~app_cmd_d[2]);
-
-// DDR ADDR
-wire [31:0] ahb_cmd_addr0;  //0010_0000[ROM] 2010_0000[RAM] 8000_0000[USER RAM]
-wire [31:0] ahb_cmd_addr1;  //0010_0000[ROM] 2010_0000[RAM] 8000_0000[USER RAM]
-assign ahb_cmd_addr0 = haddr_r;
-assign ahb_cmd_addr1 = ahb_wr_addr_q;
-
-always @ (posedge lpddr_clk or negedge rst_n) begin
-    if(!rst_n)
-        app_addr <= 'b0;
-    else if(ahbw_single & lpddr_cmd_en_d)
-        app_addr <= {ahb_cmd_addr1[31:4],4'h0} ;
-    else if(ahbr_single & lpddr_cmd_en_d)	
-        app_addr <= {ahb_cmd_addr0[31:4],ahb_cmd_addr0[3],3'b0};// ddr x1
-    else 
-        app_addr <= app_addr;
-end
-assign lpddr_addr = app_addr;
-
-// DDR Write DATA
-always @(posedge HCLK or negedge HRESETN) begin
-    if (!HRESETN)
-        adata_datal0  <= 'b0;
-    else if(hwrite_d[0])
-        adata_datal0  <= HWDATA;
-end  
-  
-always @(posedge HCLK or negedge HRESETN) begin
-    if (!HRESETN)
-        hwrite_buf_rden  <= 'b0;
-    else if(!hwrite_buf_empty && !ahbw_flag && !Almost_Full)
-        hwrite_buf_rden  <= 1'b1;
-    else
-        hwrite_buf_rden  <= 'b0;
-end
-
-always @(posedge HCLK or negedge HRESETN) begin
-    if (!HRESETN) 
-        ahbw_flag <= 1'b0;
-    else if(hwrite_buf_rden)
-        ahbw_flag <= 1'b1;
-    else if(ahbw_start)
-        ahbw_flag <= 1'b0;
-end
-
-always @(posedge HCLK or negedge HRESETN) begin
-    if (!HRESETN)
-        ahbw_start <= 1'b0;
-    else if(wr_cnt == WR_DLY)
-        ahbw_start <= 1'b1;
-    else
-        ahbw_start <= 1'b0;
-end
-
-assign hwrite_buf_data_in         = {29'h0,hsize_r,haddr_wr,adata_datal0};//3 32 64
-assign hwrite_buf_wren            = hwrite_d[1];
-assign {hsize_q,haddr_q,hwdata_q} = hwrite_buf_data_out[3+32+64-1:0];
-
-ddr3_memory_wrfifo u_hwrite_buf
-(
-    .RdClk        (HCLK),
-    .WrClk        (HCLK),
-    .WrEn         (hwrite_buf_wren),
-    .RdEn         (hwrite_buf_rden),
-    .Reset        (!HRESETN),
-    .Data         (hwrite_buf_data_in),
-    .Empty        (hwrite_buf_empty),
-    .Full         (hwrite_buf_full),
-    .Almost_Full  (hwrite_buf_afull),
-    .Almost_Empty (),
-    .Q            (hwrite_buf_data_out)
-);
-
-always @(posedge HCLK or negedge HRESETN) begin
-    if (!HRESETN)
-        wr_cnt  <= 'b0;
-    else if(ahbw_start)
-        wr_cnt  <= 0;
-    else if(ahbw_flag)
-        wr_cnt  <= (wr_cnt == WR_DLY) ? wr_cnt : wr_cnt+1;
-end
-
-assign fifo_ahb_wr_wren = (wr_cnt == WR_DLY-1);
-assign fifo_ahb_wr_data = (wr_cnt == WR_DLY-1) ? {16'h0,ahb_mask_d0,haddr_q,hwdata_q}:128'h0;
-
-assign fifo_ahb_wr_rden = (lpddr_cmd_en_c);
-assign lpddr_wr_data    = {2{ahb_wr_data_q}};
-assign ahb_wr_data_q    = fifo_ahb_rd_data[63:0];
-assign ahb_wr_addr_q    = fifo_ahb_rd_data[95:64];
-assign ahb_wr_mask_q    = fifo_ahb_rd_data[111:96];
-assign lpddr_wdata_mask =  ahb_wr_mask_q;
-
-ddr3_memory_wrfifo u_fifo_wr
-(
-    .RdClk        (lpddr_clk),
-    .WrClk        (HCLK),
-    .WrEn         (fifo_ahb_wr_wren),
-    .RdEn         (fifo_ahb_wr_rden),
-    .Reset        (!HRESETN),
-    .Data         (fifo_ahb_wr_data),
-    .Empty        (fifo_wr_empty),
-    .Full         (fifo_wr_full),
-    .Almost_Full  (Almost_Full),
-    .Almost_Empty (),
-    .Q            (fifo_ahb_rd_data)
-);
-
-always@(posedge HCLK or negedge HRESETN) begin
-    if (!HRESETN) begin
-        ahb_mask_2word <= 'b0;
-        ahb_mask_word <= 'b0;
-        ahb_mask_byte <= 'b0;
-        ahb_mask_halfword <= 'b0;
-    end
-    else begin
-        ahb_mask_2word <= (haddr_q[3] == 1'b0) ? 2'b10 :
-                          (haddr_q[3] == 1'b1) ? 2'b01 :2'b0;
-
-        ahb_mask_byte <= (hsize_q[2:0] == 3'b000 &&haddr_q [2:0] == 3'b000) ? 8'b1111_1110 :
-                         (hsize_q[2:0] == 3'b000 &&haddr_q [2:0] == 3'b001) ? 8'b1111_1101 :
-                         (hsize_q[2:0] == 3'b000 &&haddr_q [2:0] == 3'b010) ? 8'b1111_1011 :
-                         (hsize_q[2:0] == 3'b000 &&haddr_q [2:0] == 3'b011) ? 8'b1111_0111 :
-                         (hsize_q[2:0] == 3'b000 &&haddr_q [2:0] == 3'b100) ? 8'b1110_1111 :
-                         (hsize_q[2:0] == 3'b000 &&haddr_q [2:0] == 3'b101) ? 8'b1101_1111 :
-                         (hsize_q[2:0] == 3'b000 &&haddr_q [2:0] == 3'b110) ? 8'b1011_1111 :
-                         (hsize_q[2:0] == 3'b000 &&haddr_q [2:0] == 3'b111) ? 8'b0111_1111 : 8'b0;
-
-        ahb_mask_halfword <= (hsize_q[2:0] == 3'b001 && haddr_q[2:1] == 2'b00) ? 8'b1111_1100 :
-                        (hsize_q[2:0] == 3'b001 && haddr_q[2:1] == 2'b01) ? 8'b1111_0011 :
-                        (hsize_q[2:0] == 3'b001 && haddr_q[2:1] == 2'b10) ? 8'b1100_1111 :
-                        (hsize_q[2:0] == 3'b001 && haddr_q[2:1] == 2'b11) ? 8'b0011_1111 :8'b0;
-
-        ahb_mask_word <= (hsize_q[2:0] == 3'b010 && haddr_q[2] == 1'b0) ? 8'b1111_0000 :
-                        (hsize_q[2:0] == 3'b010 && haddr_q[2] == 1'b1) ? 8'b0000_1111 :8'b0;
-    end
-end
-
-assign ahb_mask_d0 = (hsize_q[2:0] == 3'b000 && !ahb_mask_2word[0])	?	{8'hFF,ahb_mask_byte}       :
-                     (hsize_q[2:0] == 3'b000 && !ahb_mask_2word[1])	?	{ahb_mask_byte,8'hFF}       :
-                     (hsize_q[2:0] == 3'b001 && !ahb_mask_2word[0])	?	{8'hFF,ahb_mask_halfword}   :
-                     (hsize_q[2:0] == 3'b001 && !ahb_mask_2word[1])	?	{ahb_mask_halfword,8'hFF}   :
-                     (hsize_q[2:0] == 3'b010 && !ahb_mask_2word[0])	?	{8'hFF,ahb_mask_word}       :
-                     (hsize_q[2:0] == 3'b010 && !ahb_mask_2word[1])	?	{ahb_mask_word,8'hFF}       :
-                     {{8{ahb_mask_2word[1]}},{8{ahb_mask_2word[0]}}};
-
-// DDR DATA EN
-always @ (posedge lpddr_clk or negedge rst_n) begin
-    if(!rst_n)
-       lpddr_wdata_en <= 1'b0;
-    else if((lpddr_cmd_en_d) && ahbw_single)
-       lpddr_wdata_en <= 1'b1;
-    else
-       lpddr_wdata_en <= 1'b0;
-end
-
-always @ (posedge lpddr_clk or negedge rst_n) begin
-    if(!rst_n)
-        lpddr_wdata_end <= 1'b0;
-    else if(lpddr_cmd_en_d  && ahbw_single)
-        lpddr_wdata_end <= 1'b1;
-    else
-        lpddr_wdata_end <= 1'b0;
-end
-
-// Current Lane start LPDDR write end (One time of whole LPDDR write)
-// Change to next Lane
-always @ (posedge lpddr_clk or negedge rst_n) begin
-    if(!rst_n)
-        ahb_end <= 1'b0;
-    else if(ahbw_single && lpddr_cmd_en && c_status == LPDDR_AHB)
-        ahb_end <= 1'b1;
-    else if(ahbr_single && data_valid && c_status == LPDDR_AHB)
-        ahb_end <= 1'b1;
-    else if(ahb_end && !ahbr_single && !ahbw_single && !ahb_req)
-        ahb_end <= 1'b0 ;
-end
-
-reg [2:0]lpddr_cmd_en_flag;
-always @ (posedge lpddr_clk or negedge rst_n) begin
-    if(!rst_n)
-        lpddr_cmd_en_flag <= 1'b0;
-    else 
-        lpddr_cmd_en_flag <= {lpddr_cmd_en_flag[1:0],lpddr_cmd_en};
-end
- 
-always @ (posedge lpddr_clk or negedge rst_n) begin
-    if(!rst_n)
-        ahbr_cmd_flag <= 1'b0;
-    else if(ahbr_single && (|lpddr_cmd_en_flag))
-        ahbr_cmd_flag <= 1'b1;
-    else if(ahbr_cmd_flag && !ahbr_start)
-        ahbr_cmd_flag <= 1'b0;
-end
-
-always@(posedge HCLK or negedge HRESETN) begin
-    if (!HRESETN) 
-        fifo_ahb_rd_rden <= 1'b0;
-    else
-        fifo_ahb_rd_rden <= !fifo_rd_empty;
-end
-  
-always@(posedge HCLK or negedge HRESETN) begin
-    if (!HRESETN) 
-        fifo_ahb_rd_cnt <= 'b0;
-    else if(fifo_ahb_rd_rden)
-        fifo_ahb_rd_cnt <= fifo_ahb_rd_cnt+1;
-    else
-        fifo_ahb_rd_cnt <= 'b0;
-end
-
-always@(posedge HCLK or negedge HRESETN) begin
-    if (!HRESETN) 
-        data_valid <= 1'b0;
-    else
-        data_valid <= fifo_ahb_rd_rden;
-end
-
-assign HRESP    =  2'b0;
-assign HSPLIT   = 16'b0;
-assign HREADY_O = hready;
-assign HRDATA   = hrdata_reg[63:0];
-
-always@(posedge HCLK or negedge HRESETN) begin
-if (!HRESETN) 
-    hrdata_reg <= 128'h0000;
-else if ((fifo_ahb_rd_cnt == S_VLD_CNT) && data_valid)
-    hrdata_reg <= lpddr_rdata_buf;
-end
-
-reg [127:0]  rd_data_lpddr_d;
-always @ (posedge lpddr_clk or negedge rst_n) begin
-    if(!rst_n)
-       rd_data_lpddr_d <= 128'b0;
-    else 
-       rd_data_lpddr_d <= lpddr_rdata;
-end
-
-// Read data fifo
-ddr3_memory_rdfifo u_fifo_rd
-(
-    .RdClk        (HCLK),
-    .WrClk        (lpddr_clk),
-    .WrEn         (rd_valid_p),
-    .RdEn         (fifo_ahb_rd_rden),
-    .Reset        (!HRESETN),
-    .Data         (rd_data_lpddr_d),
-    .Empty        (fifo_rd_empty),
-    .Full         (fifo_rd_full),
-    .Almost_Empty (),
-    .Almost_Full  (),
-    .Q            (lpddr_rdata_buf)
-);
+    // =========================================================================
+    // 4. 3-Lane DDR3 User Interface Multiplexer (100% ddr_clk FFs -> DDR3 IP)
+    // =========================================================================
+    wire [2:0]   ahb_ddr_cmd      = {2'b00, ~ahb_write_d};
+    wire [2:0]   ddr_mux_cmd      = is_vfb_rd ? 3'b001        : (is_vfb_wr ? 3'b000        : ahb_ddr_cmd);
+    wire         ddr_mux_cmd_en   = is_vfb_rd ? vfb_rd_cmd_en : (is_vfb_wr ? vfb_wr_cmd_en : ahb_cmd_en_w);
+    wire [28:0]  ddr_mux_addr     = is_vfb_rd ? vfb_rd_addr   : (is_vfb_wr ? vfb_wr_addr   : ahb_addr_d);
+    wire [255:0] ddr_mux_wdata    = is_vfb_wr ? vfb_wr_data   : {128'd0, ahb_wdata_d, ahb_wdata_d};
+    wire         ddr_mux_wdata_en = is_vfb_wr ? vfb_wr_dat_en : ahb_wdat_en_w;
+    wire [31:0]  ddr_mux_wmask    = is_vfb_wr ? 32'h0000_0000 : {16'hFFFF, ahb_wmask_d};
+
+    assign vfb_ddr_clk     = ddr_clk;
+    assign vfb_ddr_rstn    = vfb_ddr_rstn_r;
+    assign vfb_cmd_ready   = lpddr_cmd_ready;
+    assign vfb_wr_data_rdy = lpddr_data_ready;
+    assign vfb_rd_grant    = is_vfb_rd;
+    assign vfb_wr_grant    = is_vfb_wr;
+    assign vfb_rd_valid    = is_vfb_rd ? lpddr_rd_valid : 1'b0;
+    assign vfb_rd_data     = lpddr_rd_data_256;
+
+    // DDR3_Memory_Interface_Top instantiation (exact hierarchy path in .cst/.sdc)
+    DDR3_Memory_Interface_Top u_DDR3_Memory_Interface_Top
+    (
+        .clk                     (ddr_clk_in),
+        .pll_stop                (pll_stop),
+        .memory_clk              (memory_clk),
+        .pll_lock                (pll_lock),
+        .rst_n                   (rst_n),
+        .cmd_ready               (lpddr_cmd_ready),
+        .cmd                     (ddr_mux_cmd),
+        .cmd_en                  (ddr_mux_cmd_en),
+        .addr                    (ddr_mux_addr),
+        .wr_data_rdy             (lpddr_data_ready),
+        .wr_data                 (ddr_mux_wdata),
+        .wr_data_en              (ddr_mux_wdata_en),
+        .wr_data_end             (ddr_mux_wdata_en),
+        .wr_data_mask            (ddr_mux_wmask),
+        .rd_data                 (lpddr_rd_data_256),
+        .rd_data_valid           (lpddr_rd_valid),
+        .rd_data_end             (lpddr_rd_end),
+        .sr_req                  (1'b0),
+        .ref_req                 (1'b0),
+        .sr_ack                  (),
+        .ref_ack                 (),
+        .init_calib_complete     (init_calib_complete),
+        .clk_out                 (ddr_clk),
+        .ddr_rst                 (),
+        .burst                   (1'b1),
+        .O_ddr_addr              (ddr_addr),
+        .O_ddr_ba                (ddr_ba),
+        .O_ddr_cs_n              (ddr_cs_n),
+        .O_ddr_ras_n             (ddr_ras_n),
+        .O_ddr_cas_n             (ddr_cas_n),
+        .O_ddr_we_n              (ddr_we_n),
+        .O_ddr_clk               (ddr_ck),
+        .O_ddr_clk_n             (ddr_ck_n),
+        .O_ddr_cke               (ddr_cke),
+        .O_ddr_odt               (ddr_odt),
+        .O_ddr_reset_n           (ddr_reset_n),
+        .O_ddr_dqm               (ddr_dm),
+        .IO_ddr_dq               (ddr_dq),
+        .IO_ddr_dqs              (ddr_dqs),
+        .IO_ddr_dqs_n            (ddr_dqs_n)
+    );
 
 endmodule

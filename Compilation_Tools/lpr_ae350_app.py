@@ -52,6 +52,8 @@ DDR_STATE_WREADY = 0x0002FF00    # Cờ weights_ready trong DDR3 (0/1)
 DDR_STATE_HD_RUNS = 0x0002FF0C   # Advances only when a newly pinned frame is inferred
 DDR_STATE_HDSEQ  = 0x0002FF08    # Last inferred complete frame, 256 at startup
 DDR_STATE_FCNT   = 0x0002FF04    # frame_cnt camera đã xử lý gần nhất
+DDR_STATE_FBSRAM = 0x0002FF10    # 1 = ép hiển thị & suy luận trên 40-BSRAM 320x240
+DDR_STATE_TPG    = 0x0002FF14    # 1 = bật bảng màu Test Pattern Generator trên HDMI
 
 UART2_BASE       = 0xF0300000    # ATCUART100 (TXD=P15, RXD=N16 trên BL616 USB-C)
 UART_RBR_THR     = 0xF0300020    # DLAB=0: RBR/THR · DLAB=1: DLL
@@ -258,6 +260,17 @@ def uart_log_status():
     uart_put_u32(shr_u(vst, 3) & 1)
     uart_puts(" hd=")
     uart_put_u32(shr_u(vst, 4) & 1)
+    uart_puts(" drop=")
+    uart_put_u32(shr_u(vst, 5) & 1)
+    uart_puts(" uf=")
+    uart_put_u32(shr_u(vst, 6) & 1)
+    uart_puts(" fb=")
+    if mem32[DDR_STATE_TPG] != 0:
+        uart_puts("tpg")
+    elif mem32[DDR_STATE_FBSRAM] != 0:
+        uart_puts("bsram")
+    else:
+        uart_puts("hd")
     sharp = mem32[VID_SHARP]
     if shr_u(sharp, 16) == 0x5348:
         uart_puts(" sharp=")
@@ -830,10 +843,19 @@ def try_autoload_weights_from_flash():
     return 1
 
 
+def live_vid_ctrl():
+    if mem32[DDR_STATE_TPG] != 0:
+        return 0x0C
+    if mem32[DDR_STATE_FBSRAM] != 0:
+        return 0x06
+    return 0x04
+
+
 def process_live_camera_frame(fcnt):
-    mem32[VID_CTRL] = 0x04
+    vctrl = live_vid_ctrl()
+    mem32[VID_CTRL] = vctrl
     native_hd = 0
-    if shr_u(mem32[VID_SNAPSHOT], 16) == 0x4844:
+    if mem32[DDR_STATE_FBSRAM] == 0 and shr_u(mem32[VID_SNAPSHOT], 16) == 0x4844:
         if (mem32[VID_STATUS] & 16) == 0:
             return
         native_hd = acquire_hd_frame()
@@ -845,10 +867,10 @@ def process_live_camera_frame(fcnt):
             return
         mem32[DDR_STATE_HDSEQ] = fcnt
     else:
-        mem32[VID_CTRL] = 0x05
+        mem32[VID_CTRL] = vctrl | 0x01
         for i in range(76800):
             mem8[DDR_IMG_320x240 + i] = mem8[VID_FB_BASE + i]
-        mem32[VID_CTRL] = 0x04
+        mem32[VID_CTRL] = vctrl
     run_lpr_on_ddr_img(native_hd)
     if native_hd:
         mem32[VID_SNAPSHOT] = 0
@@ -863,18 +885,33 @@ def main():
     mem32[DDR_STATE_FCNT] = 256
     mem32[DDR_STATE_HD_RUNS] = 0
     mem32[DDR_STATE_HDSEQ] = 256
+    mem32[DDR_STATE_FBSRAM] = 0
+    mem32[DDR_STATE_TPG] = 0
     mem32[DDR_STATE_WREADY] = try_autoload_weights_from_flash()
     if shr_u(mem32[VID_STATUS], 16) == 0xCA56:
         mem32[VID_CTRL] = 0x04              # live camera mode + osd_en=1 + sharpen=1
     led_set(0x08)                           # LED3 sáng = boot OK
     uart_log_status()
-    uart_puts("[LPR-AE350] Ready (115200 8N1). s=status, 0=native, 1=soft, 2=standard.\r\n")
+    uart_puts("[LPR-AE350] Ready (115200 8N1). s=status, 0..2=sharp, b=bsram/hd, t=tpg.\r\n")
 
     while True:
         # 1. Ưu tiên xử lý gói UART2 nếu PC HIL gửi xuống (non-blocking poll)
         if (mem32[UART_LSR] & 0x01) != 0:
             b0 = mem32[UART_RBR_THR] & 0xFF
             if b0 == 115 or b0 == 83 or b0 == 63:  # 's', 'S', '?' -> in trạng thái lên terminal
+                uart_log_status()
+                continue
+            if b0 == 98 or b0 == 66:               # 'b', 'B' -> chuyển BSRAM 320x240 / DDR3 HD
+                mem32[DDR_STATE_FBSRAM] = mem32[DDR_STATE_FBSRAM] ^ 1
+                mem32[DDR_STATE_TPG] = 0
+                mem32[DDR_STATE_HDSEQ] = 256
+                mem32[VID_SNAPSHOT] = 0
+                mem32[VID_CTRL] = live_vid_ctrl()
+                uart_log_status()
+                continue
+            if b0 == 116 or b0 == 84:              # 't', 'T' -> bật/tắt Test Pattern HDMI
+                mem32[DDR_STATE_TPG] = mem32[DDR_STATE_TPG] ^ 1
+                mem32[VID_CTRL] = live_vid_ctrl()
                 uart_log_status()
                 continue
             if b0 >= 48 and b0 <= 50:
@@ -911,7 +948,7 @@ def main():
             continue
 
         # 2. Chế độ Standalone Camera OV5640 -> FPGA AI -> HDMI 720p60 OSD + Log Terminal
-        if mem32[DDR_STATE_WREADY] != 0:
+        if mem32[DDR_STATE_WREADY] != 0 and mem32[DDR_STATE_TPG] == 0:
             vst = mem32[VID_STATUS]
             if shr_u(vst, 16) == 0xCA56 and (vst & 0x08) != 0:
                 fc = shr_u(vst, 8) & 0xFF

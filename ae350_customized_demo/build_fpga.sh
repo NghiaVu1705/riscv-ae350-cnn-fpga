@@ -33,5 +33,38 @@ EOF
 
 echo "[build_fpga] Running GowinSynthesis + PnR on $SCRIPT_DIR/ae350_customized_demo.gprj ..."
 "$GW_SH" "$TCL_FILE"
-echo "[build_fpga] Done! Bitstream: $SCRIPT_DIR/impl/pnr/ae350_customized_demo.fs"
-ls -lh "$SCRIPT_DIR/impl/pnr/ae350_customized_demo.fs"
+FS_OUT="$SCRIPT_DIR/impl/pnr/ae350_customized_demo.fs"
+echo "[build_fpga] Done! Bitstream: $FS_OUT"
+ls -lh "$FS_OUT"
+
+python3 - "$SCRIPT_DIR" "$FS_OUT" <<'PY'
+import gzip, hashlib, re, shutil, sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+fs_path = Path(sys.argv[2])
+rel = root / "release"
+data = fs_path.read_bytes()
+sha = hashlib.sha256(data).hexdigest()
+
+if rel.is_dir():
+    with gzip.open(rel / "ae350_customized_demo.fs.gz", "wb", compresslevel=9) as gz:
+        gz.write(data)
+    up = rel / "unpack_bitstream.py"
+    if up.exists():
+        up.write_text(re.sub(r'EXP_SHA256 = "[0-9a-f]+"', f'EXP_SHA256 = "{sha}"', up.read_text()))
+    sums = rel / "SHA256SUMS"
+    if sums.exists():
+        lines = [
+            f"{sha}  ae350_customized_demo.fs" if ln.endswith("  ae350_customized_demo.fs") else ln
+            for ln in sums.read_text().splitlines()
+        ]
+        sums.write_text("\n".join(lines) + "\n")
+    print(f"[build_fpga] Updated release/ae350_customized_demo.fs.gz (SHA256={sha[:16]}...)")
+
+desk = Path.home() / "Desktop" / "Nap_Board_LPR_AE350"
+if desk.is_dir():
+    dst = desk / "1_0x000000_ae350_customized_demo.fs"
+    shutil.copy2(fs_path, dst)
+    print(f"[build_fpga] Auto-copied new bitstream to {dst}")
+PY
