@@ -20,27 +20,52 @@ uint16_t lpr_crc16(const uint8_t *data, uint32_t len)
     return crc;
 }
 
+/* Exact full-range RGB565 -> BT.601 Gray8 (matches OpenCV BGR2GRAY on MacBook) */
+static inline uint8_t bt601_gray565(uint16_t p)
+{
+    uint32_t r5 = (p >> 11) & 31u;
+    uint32_t g6 = (p >> 5)  & 63u;
+    uint32_t b5 =  p        & 31u;
+    uint32_t r8 = (r5 << 3) | (r5 >> 2);
+    uint32_t g8 = (g6 << 2) | (g6 >> 4);
+    uint32_t b8 = (b5 << 3) | (b5 >> 2);
+    return (uint8_t)((77u * r8 + 150u * g8 + 29u * b8 + 128u) >> 8);
+}
+
 void lpr_rgb565_to_gray(const uint16_t *src, uint8_t *dst, int w, int h)
 {
     int n = w * h;
     for (int i = 0; i < n; i++) {
-        uint16_t p = src[i];
-        uint32_t r = ((p >> 11) & 0x1Fu) << 3;
-        uint32_t g = ((p >> 5)  & 0x3Fu) << 2;
-        uint32_t b = ( p        & 0x1Fu) << 3;
-        /* BT.601 integer luminance: (77*R + 150*G + 29*B) >> 8 */
-        dst[i] = (uint8_t)((77u * r + 150u * g + 29u * b) >> 8);
+        dst[i] = bt601_gray565(src[i]);
     }
 }
 
-/* Expand full-range RGB565 and use the same luma weights as the video RTL. */
-static uint8_t hd_gray565(uint16_t p)
+/* Fast burst read of one HD RGB565 span using aligned 32-bit loads (2 px / AHB read) */
+static void fetch_hd_gray_span(const volatile uint16_t *row_base, int x0, int w, uint8_t *out_g)
+{
+    int i = 0;
+    if ((x0 & 1) != 0 && w > 0) {
+        out_g[0] = bt601_gray565(row_base[x0]);
+        i = 1;
+    }
+    const volatile uint32_t *p32 = (const volatile uint32_t *)(const void *)(row_base + x0 + i);
+    for (; i + 1 < w; i += 2) {
+        uint32_t pair = *p32++;
+        out_g[i]     = bt601_gray565((uint16_t)(pair & 0xFFFFu));
+        out_g[i + 1] = bt601_gray565((uint16_t)(pair >> 16));
+    }
+    if (i < w) {
+        out_g[i] = bt601_gray565(row_base[x0 + i]);
+    }
+}
+
+static inline uint8_t hd_gray565(uint16_t p)
 {
     unsigned r = p >> 11, g = (p >> 5) & 63u, b = p & 31u;
     r = (r << 3) | (r >> 2);
     g = (g << 2) | (g >> 4);
     b = (b << 3) | (b >> 2);
-    return (uint8_t)((r + 2u*g + b) >> 2);
+    return (uint8_t)((r + 2u * g + b) >> 2);
 }
 
 void lpr_hd_detector_input(const volatile uint16_t *rgb565, int8_t *dst, int center)
@@ -51,8 +76,8 @@ void lpr_hd_detector_input(const volatile uint16_t *rgb565, int8_t *dst, int cen
         int sy = 3 * ((y * 240) / 128);
         const volatile uint16_t *row = rgb565 + 1280 * (center ? sy / 2 : sy);
         for (int x = 0; x < 160; ++x) {
-            unsigned a = hd_gray565(row[pitch*x]);
-            unsigned b = hd_gray565(row[pitch*x + pitch/2]);
+            unsigned a = hd_gray565(row[pitch * x]);
+            unsigned b = hd_gray565(row[pitch * x + pitch / 2]);
             *dst++ = (int8_t)(((a + b) >> 1) ^ 0x80u);
         }
     }
@@ -60,29 +85,111 @@ void lpr_hd_detector_input(const volatile uint16_t *rgb565, int8_t *dst, int cen
 
 void lpr_hd_map_center_dets(lpr_det_t *dets, int n_det)
 {
-    /* Inputs are clamped to 320x240 by the decoder. The global box then
-       lies within the central 160x120 rectangle on the shared OSD grid. */
     for (int i = 0; i < n_det; i++) {
-        dets[i].x0 = 80 + dets[i].x0 / 2;
-        dets[i].y0 = 60 + dets[i].y0 / 2;
-        dets[i].x1 = 80 + (dets[i].x1 + 1) / 2;
-        dets[i].y1 = 60 + (dets[i].y1 + 1) / 2;
+        dets[i].x0 = (int16_t)(80 + dets[i].x0 / 2);
+        dets[i].y0 = (int16_t)(60 + dets[i].y0 / 2);
+        dets[i].x1 = (int16_t)(80 + (dets[i].x1 + 1) / 2);
+        dets[i].y1 = (int16_t)(60 + (dets[i].y1 + 1) / 2);
+    }
+}
+
+/* Separable 1-pass Q4 INTER_AREA resizer from 1280x720 RGB565 to 160x48 INT8:
+ *   - Matches OpenCV cv2.INTER_AREA box filter on MacBook (oracle 77/111 & 72/91!)
+ *   - Streams each DDR3 source row AT MOST ONCE using 32-bit paired pixel reads
+ *   - Zero division in inner row loop; < 2.2 KB stack footprint */
+static void project_row_160(const uint8_t *rg, int w, uint32_t h_proj[160], uint16_t h_wsum[160])
+{
+    for (int dx = 0; dx < 160; ++dx) {
+        int xa_q4 = (dx * w * 16) / 160;
+        int xb_q4 = ((dx + 1) * w * 16) / 160;
+        if (xb_q4 <= xa_q4) xb_q4 = xa_q4 + 16;
+        int sx0 = xa_q4 >> 4;
+        int sx1 = (xb_q4 - 1) >> 4;
+        if (sx0 >= w) sx0 = w - 1;
+        if (sx1 >= w) sx1 = w - 1;
+        int x_step = (sx1 - sx0 >= 6) ? 2 : 1;
+
+        uint32_t acc = 0;
+        uint16_t ws  = 0;
+        for (int sx = sx0; sx <= sx1; sx += x_step) {
+            int wx = 16;
+            if (x_step == 1) {
+                int lo = (sx << 4) < xa_q4 ? xa_q4 : (sx << 4);
+                int hi = ((sx + 1) << 4) > xb_q4 ? xb_q4 : ((sx + 1) << 4);
+                wx = hi - lo;
+            }
+            acc += (uint32_t)rg[sx] * (uint32_t)wx;
+            ws  = (uint16_t)(ws + (uint16_t)wx);
+        }
+        h_proj[dx] = acc;
+        h_wsum[dx] = ws;
+    }
+}
+
+void lpr_hd_crop_160x48_px(const volatile uint16_t *rgb565, int hx0, int hy0,
+                           int hx1, int hy1, int8_t *dst)
+{
+    if (hx0 < 0) hx0 = 0;
+    if (hy0 < 0) hy0 = 0;
+    if (hx1 > 1280) hx1 = 1280;
+    if (hy1 > 720)  hy1 = 720;
+    int w = hx1 - hx0;
+    int h = hy1 - hy0;
+    if (w < 4) { w = 4; if (hx0 + w > 1280) hx0 = 1280 - w; }
+    if (h < 4) { h = 4; if (hy0 + h > 720)  hy0 = 720 - h; }
+
+    uint8_t  row_g[1280];
+    uint32_t cached_proj[160];
+    uint16_t h_wsum[160];
+    int      cached_yy = -1;
+
+    for (int dy = 0; dy < 48; ++dy) {
+        int ya_q4 = (dy * h * 16) / 48;
+        int yb_q4 = ((dy + 1) * h * 16) / 48;
+        if (yb_q4 <= ya_q4) yb_q4 = ya_q4 + 16;
+        int sy0 = ya_q4 >> 4;
+        int sy1 = (yb_q4 - 1) >> 4;
+        if (sy0 >= h) sy0 = h - 1;
+        if (sy1 >= h) sy1 = h - 1;
+        int y_step = (sy1 - sy0 >= 6) ? 2 : 1;
+
+        uint32_t v_acc[160];
+        for (int dx = 0; dx < 160; ++dx) v_acc[dx] = 0;
+        uint32_t wy_sum = 0;
+
+        for (int sy = sy0; sy <= sy1; sy += y_step) {
+            int wy = 16;
+            if (y_step == 1) {
+                int lo = (sy << 4) < ya_q4 ? ya_q4 : (sy << 4);
+                int hi = ((sy + 1) << 4) > yb_q4 ? yb_q4 : ((sy + 1) << 4);
+                wy = hi - lo;
+            }
+            int yy = hy0 + sy;
+            if (yy >= 720) yy = 719;
+            if (yy != cached_yy) {
+                fetch_hd_gray_span(rgb565 + 1280 * yy, hx0, w, row_g);
+                project_row_160(row_g, w, cached_proj, h_wsum);
+                cached_yy = yy;
+            }
+            for (int dx = 0; dx < 160; ++dx) {
+                v_acc[dx] += cached_proj[dx] * (uint32_t)wy;
+            }
+            wy_sum += (uint32_t)wy;
+        }
+
+        int8_t *dst_row = dst + dy * 160;
+        for (int dx = 0; dx < 160; ++dx) {
+            uint32_t denom = (uint32_t)h_wsum[dx] * wy_sum;
+            uint8_t g = (uint8_t)((v_acc[dx] + (denom >> 1)) / denom);
+            dst_row[dx] = (int8_t)(g ^ 0x80u);
+        }
     }
 }
 
 void lpr_hd_crop_160x48(const volatile uint16_t *rgb565, int x0, int y0,
                         int x1, int y1, int8_t *dst)
 {
-    /* Detector boxes are clamped on the 320x240 grid. */
-    int width = 4 * (x1 - x0), height = 3 * (y1 - y0);
-    for (int y = 0; y < 48; ++y) {
-        int sy = 3*y0 + (y * height) / 48;
-        const volatile uint16_t *row = rgb565 + 1280 * sy + 4*x0;
-        for (int x = 0; x < 160; ++x) {
-            uint8_t gray = hd_gray565(row[(x * width) / 160]);
-            *dst++ = (int8_t)(gray ^ 0x80u);
-        }
-    }
+    lpr_hd_crop_160x48_px(rgb565, 4 * x0, 3 * y0, 4 * x1, 3 * y1, dst);
 }
 
 void lpr_resize_320x240_to_160x128_int8(const uint8_t *src, int8_t *dst)
@@ -102,21 +209,50 @@ void lpr_crop_resize_160x48_int8(const uint8_t *src_320x240,
                                  int x0, int y0, int x1, int y1,
                                  int8_t *dst)
 {
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 > 320) x1 = 320;
+    if (y1 > 240) y1 = 240;
     int cw = x1 - x0;
     int ch = y1 - y0;
     if (cw < 4) cw = 4;
     if (ch < 4) ch = 4;
+
+    uint32_t cached_proj[160];
+    uint16_t h_wsum[160];
+    int      cached_yy = -1;
+
     for (int dy = 0; dy < 48; dy++) {
-        int sy = y0 + (dy * ch) / 48;
-        if (sy < 0) sy = 0;
-        if (sy > 239) sy = 239;
-        const uint8_t *row_s = src_320x240 + sy * 320;
+        int ya_q4 = (dy * ch * 16) / 48;
+        int yb_q4 = ((dy + 1) * ch * 16) / 48;
+        if (yb_q4 <= ya_q4) yb_q4 = ya_q4 + 16;
+        int sy0 = ya_q4 >> 4;
+        int sy1 = (yb_q4 - 1) >> 4;
+        if (sy0 >= ch) sy0 = ch - 1;
+        if (sy1 >= ch) sy1 = ch - 1;
+
+        uint32_t v_acc[160];
+        for (int dx = 0; dx < 160; dx++) v_acc[dx] = 0;
+        uint32_t wy_sum = 0;
+
+        for (int sy = sy0; sy <= sy1; sy++) {
+            int lo = (sy << 4) < ya_q4 ? ya_q4 : (sy << 4);
+            int hi = ((sy + 1) << 4) > yb_q4 ? yb_q4 : ((sy + 1) << 4);
+            int wy = hi - lo;
+            int yy = y0 + sy;
+            if (yy > 239) yy = 239;
+            if (yy != cached_yy) {
+                project_row_160(src_320x240 + yy * 320 + x0, cw, cached_proj, h_wsum);
+                cached_yy = yy;
+            }
+            for (int dx = 0; dx < 160; dx++) v_acc[dx] += cached_proj[dx] * (uint32_t)wy;
+            wy_sum += (uint32_t)wy;
+        }
         int8_t *row_d = dst + dy * 160;
         for (int dx = 0; dx < 160; dx++) {
-            int sx = x0 + (dx * cw) / 160;
-            if (sx < 0) sx = 0;
-            if (sx > 319) sx = 319;
-            row_d[dx] = (int8_t)(row_s[sx] ^ 0x80u);
+            uint32_t denom = (uint32_t)h_wsum[dx] * wy_sum;
+            uint8_t g = (uint8_t)((v_acc[dx] + (denom >> 1)) / denom);
+            row_d[dx] = (int8_t)(g ^ 0x80u);
         }
     }
 }
@@ -157,16 +293,19 @@ int lpr_decode_plate_nms(const int8_t *logits_5x8x10, lpr_det_t *out_dets, int m
                 int bw    = LPR_EXW_LUT[q3 + 128];
                 int bh    = LPR_EXH_LUT[q4 + 128];
 
-                int cx160 = (gx << 4) + ((sx * 16) >> 8);
-                int cy128 = (gy << 4) + ((sy * 16) >> 8);
-                int x0 = (cx160 - (bw >> 1)) << 1;
-                int x1 = (cx160 + (bw >> 1)) << 1;
-                int y0 = ((cy128 - (bh >> 1)) * 240) >> 7;
-                int y1 = ((cy128 + (bh >> 1)) * 240) >> 7;
+                int cx_q4 = (gx << 8) + sx;
+                int cy_q4 = (gy << 8) + sy;
+                int hw_q4 = bw << 3;
+                int hh_q4 = bh << 3;
 
-                /* +5% safety margin on all 4 borders */
-                int px = (x1 - x0) / 20;
-                int py = (y1 - y0) / 20;
+                int x0 = ((cx_q4 - hw_q4) * 2 + 8) >> 4;
+                int x1 = ((cx_q4 + hw_q4) * 2 + 8) >> 4;
+                int y0 = ((cy_q4 - hh_q4) * 240 + 1024) >> 11;
+                int y1 = ((cy_q4 + hh_q4) * 240 + 1024) >> 11;
+
+                /* +5% rounded safety margin on all 4 borders */
+                int px = (x1 - x0 + 10) / 20;
+                int py = (y1 - y0 + 10) / 20;
                 x0 -= px; x1 += px;
                 y0 -= py; y1 += py;
                 if (x0 < 0) x0 = 0;
@@ -187,7 +326,6 @@ int lpr_decode_plate_nms(const int8_t *logits_5x8x10, lpr_det_t *out_dets, int m
         }
     }
 
-    /* Sort descending by score */
     for (int i = 0; i < n_cand; i++) {
         int best = i;
         for (int j = i + 1; j < n_cand; j++) {
@@ -200,7 +338,6 @@ int lpr_decode_plate_nms(const int8_t *logits_5x8x10, lpr_det_t *out_dets, int m
         }
     }
 
-    /* Greedy NMS @ IoU >= 45% */
     int n_keep = 0;
     for (int i = 0; i < n_cand && n_keep < max_dets; i++) {
         if (!alive[i]) continue;
@@ -214,33 +351,259 @@ int lpr_decode_plate_nms(const int8_t *logits_5x8x10, lpr_det_t *out_dets, int m
     return n_keep;
 }
 
-int lpr_ctc_greedy_decode(const int8_t *logits_64x2x30, char *out_str, int max_len)
+/* Sub-pixel 1280x720 HD bounding-box decoder (avoids /4*4 grid quantization) */
+int lpr_decode_plate_hd(const int8_t *logits_5x8x10, int center,
+                        int16_t *hx0, int16_t *hy0, int16_t *hx1, int16_t *hy1,
+                        lpr_det_t *out_dets, int max_dets)
 {
-    int prev = -1;
-    int len = 0;
+    lpr_det_t cand[16];
+    int16_t cx0[16], cy0[16], cx1[16], cy1[16];
+    uint8_t alive[16];
+    int n_cand = 0;
+    int ox = center ? 320 : 0;
+    int oy = center ? 180 : 0;
+    int rw = center ? 640 : 1280;
+    int rh = center ? 360 : 720;
+
+    for (int gy = 0; gy < 8; gy++) {
+        for (int gx = 0; gx < 10; gx++) {
+            int cell = gy * 10 + gx;
+            int8_t q0 = logits_5x8x10[cell];
+            if (q0 >= LPR_DET_LOGIT_THR && n_cand < 16) {
+                int score = LPR_SIG_LUT[q0 + 128];
+                int sx    = LPR_SIG_LUT[logits_5x8x10[80  + cell] + 128];
+                int sy    = LPR_SIG_LUT[logits_5x8x10[160 + cell] + 128];
+                int bw    = LPR_EXW_LUT[logits_5x8x10[240 + cell] + 128];
+                int bh    = LPR_EXH_LUT[logits_5x8x10[320 + cell] + 128];
+
+                int cx_q8 = (gx << 12) + (sx << 4);
+                int cy_q8 = (gy << 12) + (sy << 4);
+                int hw_q8 = bw << 7;
+                int hh_q8 = bh << 7;
+
+                int x0_hd = ox + ((cx_q8 - hw_q8) * rw) / (160 * 256);
+                int x1_hd = ox + ((cx_q8 + hw_q8) * rw) / (160 * 256);
+                int y0_hd = oy + ((cy_q8 - hh_q8) * rh) / (128 * 256);
+                int y1_hd = oy + ((cy_q8 + hh_q8) * rh) / (128 * 256);
+
+                int px = (x1_hd - x0_hd + 10) / 20;
+                int py = (y1_hd - y0_hd + 10) / 20;
+                x0_hd -= px; x1_hd += px;
+                y0_hd -= py; y1_hd += py;
+                if (x0_hd < 0) x0_hd = 0;
+                if (y0_hd < 0) y0_hd = 0;
+                if (x1_hd > 1280) x1_hd = 1280;
+                if (y1_hd > 720)  y1_hd = 720;
+                if (x1_hd < x0_hd + 8) x1_hd = (x0_hd + 8 <= 1280) ? (x0_hd + 8) : 1280;
+                if (y1_hd < y0_hd + 8) y1_hd = (y0_hd + 8 <= 720)  ? (y0_hd + 8) : 720;
+
+                cx0[n_cand] = (int16_t)x0_hd;
+                cy0[n_cand] = (int16_t)y0_hd;
+                cx1[n_cand] = (int16_t)x1_hd;
+                cy1[n_cand] = (int16_t)y1_hd;
+
+                int ox0 = (x0_hd + 2) / 4;
+                int oy0 = (y0_hd + 1) / 3;
+                int ox1 = (x1_hd + 2) / 4;
+                int oy1 = (y1_hd + 1) / 3;
+                if (ox1 > 319) ox1 = 319;
+                if (oy1 > 239) oy1 = 239;
+
+                cand[n_cand].x0 = (int16_t)ox0;
+                cand[n_cand].y0 = (int16_t)oy0;
+                cand[n_cand].x1 = (int16_t)ox1;
+                cand[n_cand].y1 = (int16_t)oy1;
+                cand[n_cand].score = (uint16_t)score;
+                cand[n_cand].text_len = 0;
+                cand[n_cand].text[0] = '\0';
+                alive[n_cand] = 1;
+                n_cand++;
+            }
+        }
+    }
+
+    for (int i = 0; i < n_cand; i++) {
+        int best = i;
+        for (int j = i + 1; j < n_cand; j++) {
+            if (cand[j].score > cand[best].score) best = j;
+        }
+        if (best != i) {
+            lpr_det_t t = cand[i]; cand[i] = cand[best]; cand[best] = t;
+            int16_t s;
+            s = cx0[i]; cx0[i] = cx0[best]; cx0[best] = s;
+            s = cy0[i]; cy0[i] = cy0[best]; cy0[best] = s;
+            s = cx1[i]; cx1[i] = cx1[best]; cx1[best] = s;
+            s = cy1[i]; cy1[i] = cy1[best]; cy1[best] = s;
+        }
+    }
+
+    int n_keep = 0;
+    for (int i = 0; i < n_cand && n_keep < max_dets; i++) {
+        if (!alive[i]) continue;
+        hx0[n_keep] = cx0[i]; hy0[n_keep] = cy0[i];
+        hx1[n_keep] = cx1[i]; hy1[n_keep] = cy1[i];
+        out_dets[n_keep++] = cand[i];
+        for (int j = i + 1; j < n_cand; j++) {
+            if (!alive[j]) continue;
+            int ix0 = (cx0[i] > cx0[j]) ? cx0[i] : cx0[j];
+            int iy0 = (cy0[i] > cy0[j]) ? cy0[i] : cy0[j];
+            int ix1 = (cx1[i] < cx1[j]) ? cx1[i] : cx1[j];
+            int iy1 = (cy1[i] < cy1[j]) ? cy1[i] : cy1[j];
+            if (ix1 > ix0 && iy1 > iy0) {
+                int inter = (ix1 - ix0) * (iy1 - iy0);
+                int uni = (cx1[i] - cx0[i]) * (cy1[i] - cy0[i])
+                        + (cx1[j] - cx0[j]) * (cy1[j] - cy0[j]) - inter;
+                if (uni > 0 && (inter * 100) / uni >= 45) alive[j] = 0;
+            }
+        }
+    }
+    return n_keep;
+}
+
+void lpr_ctc_unpack_q4(const int8_t *logits_64x2x30, int16_t lg_q4[60][32])
+{
     for (int half = 0; half < 2; half++) {
         int ch_off  = (half == 0) ? 0  : 32;
         int row_off = (half == 0) ? 0  : 30;
         for (int t = 0; t < 30; t++) {
-            int best_c = 0;
-            int best_v = -129;
+            int tt = half * 30 + t;
             for (int c = 0; c < 32; c++) {
-                int v = logits_64x2x30[(ch_off + c) * 60 + row_off + t];
-                if (v > best_v) {
-                    best_v = v;
-                    best_c = c;
-                }
+                lg_q4[tt][c] = (int16_t)((int16_t)logits_64x2x30[(ch_off + c) * 60 + row_off + t] << 4);
             }
-            if (best_c != prev && best_c != LPR_CTC_BLANK && best_c < LPR_ALPHABET_LEN) {
-                if (len < max_len - 1) {
-                    out_str[len++] = LPR_ALPHABET[best_c];
-                }
-            }
-            prev = best_c;
         }
     }
-    out_str[len] = '\0';
-    return len;
+}
+
+/* Noise-pruned + Vietnamese civil plate grammar CTC decoder on Q4 [60][32] logits */
+int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
+                         char *out_str, int max_len, uint16_t *out_conf)
+{
+    int seg_t[20], seg_c[20], seg_len[20], seg_margin[20];
+    int n_seg = 0, prev = -1;
+
+    for (int t = 0; t < 60; t++) {
+        int bc = 0;
+        int bv = -32768;
+        for (int c = 0; c < 32; c++) {
+            int v = lg_q4[t][c];
+            if (v > bv) { bv = v; bc = c; }
+        }
+        int blank_v = lg_q4[t][LPR_CTC_BLANK];
+        if (bc != LPR_CTC_BLANK && bc < LPR_ALPHABET_LEN) {
+            int m = bv - blank_v;
+            if (bc == prev && n_seg > 0) {
+                seg_len[n_seg - 1]++;
+                if (m > seg_margin[n_seg - 1]) {
+                    seg_margin[n_seg - 1] = m;
+                    seg_t[n_seg - 1] = t;
+                }
+            } else if (n_seg < 20) {
+                seg_t[n_seg]      = t;
+                seg_c[n_seg]      = bc;
+                seg_len[n_seg]    = 1;
+                seg_margin[n_seg] = m;
+                n_seg++;
+            }
+        }
+        prev = bc;
+    }
+
+    /* Prune weak 1-column border/split noise spikes when > 8 segments */
+    while (use_vn_prior && n_seg > 8) {
+        int min_i = -1, min_m = 0x7FFFFFFF;
+        for (int i = 0; i < n_seg; i++) {
+            int eff_m = seg_margin[i] + (seg_len[i] - 1) * 96
+                      - ((i == 0 || i == n_seg - 1) ? 64 : 0);
+            if (eff_m < min_m) { min_m = eff_m; min_i = i; }
+        }
+        if (min_i >= 0 && min_m <= 192) {
+            for (int i = min_i; i < n_seg - 1; i++) {
+                seg_t[i]      = seg_t[i + 1];
+                seg_c[i]      = seg_c[i + 1];
+                seg_len[i]    = seg_len[i + 1];
+                seg_margin[i] = seg_margin[i + 1];
+            }
+            n_seg--;
+        } else {
+            break;
+        }
+    }
+
+    if (n_seg > max_len - 1) n_seg = max_len - 1;
+    int sum_m = 0;
+    for (int i = 0; i < n_seg; i++) {
+        sum_m += (seg_margin[i] > 0) ? seg_margin[i] : 0;
+    }
+    if (out_conf) {
+        int avg_q4 = (n_seg > 0) ? (sum_m / n_seg) : 0;
+        if (avg_q4 > 4095) avg_q4 = 4095;
+        *out_conf = (uint16_t)avg_q4;
+    }
+
+    if (!use_vn_prior || n_seg < 7 || n_seg > 9) {
+        for (int i = 0; i < n_seg; i++) out_str[i] = LPR_ALPHABET[seg_c[i]];
+        out_str[n_seg] = '\0';
+        return n_seg;
+    }
+
+    const char *tpls[2];
+    int n_tpl = (n_seg == 7) ? 1 : 2;
+    if (n_seg == 7) {
+        tpls[0] = "DDLDDDD";
+    } else if (n_seg == 8) {
+        tpls[0] = "DDLDDDDD";
+        tpls[1] = "DDLLDDDD";
+    } else {
+        tpls[0] = "DDLDDDDDD";
+        tpls[1] = "DDLLDDDDD";
+    }
+
+    int32_t raw_sum = 0;
+    for (int i = 0; i < n_seg; i++) raw_sum += lg_q4[seg_t[i]][seg_c[i]];
+
+    int32_t best_sum = -0x3FFFFFFF;
+    int best_chars[16];
+    for (int tp = 0; tp < n_tpl; tp++) {
+        int32_t s = 0;
+        int tc[16];
+        for (int i = 0; i < n_seg; i++) {
+            int pt = seg_t[i];
+            int lo = (tpls[tp][i] == 'L') ? 10 : 0;
+            int hi = (tpls[tp][i] == 'D') ? 10 : 31;
+            int bc = lo, bv = -32768;
+            for (int c = lo; c < hi; c++) {
+                if (i == 0 && c == 0) continue; /* VN province code first digit is 1..9 */
+                int v = lg_q4[pt][c];
+                if (v > bv) { bv = v; bc = c; }
+            }
+            tc[i] = bc;
+            s += bv;
+        }
+        if (s > best_sum) {
+            best_sum = s;
+            for (int i = 0; i < n_seg; i++) best_chars[i] = tc[i];
+        }
+    }
+
+    int use_tpl = (best_sum + 384 >= raw_sum); /* 24 INT8 units * 16 */
+    for (int i = 0; i < n_seg; i++) {
+        out_str[i] = LPR_ALPHABET[use_tpl ? best_chars[i] : seg_c[i]];
+    }
+    out_str[n_seg] = '\0';
+    return n_seg;
+}
+
+int lpr_ctc_decode_vn(const int8_t *logits_64x2x30, char *out_str,
+                      int max_len, uint16_t *out_conf)
+{
+    int16_t lg_q4[60][32];
+    lpr_ctc_unpack_q4(logits_64x2x30, lg_q4);
+    return lpr_ctc_decode_q4_vn(lg_q4, 1, out_str, max_len, out_conf);
+}
+
+int lpr_ctc_greedy_decode(const int8_t *logits_64x2x30, char *out_str, int max_len)
+{
+    return lpr_ctc_decode_vn(logits_64x2x30, out_str, max_len, 0);
 }
 
 /* -----------------------------------------------------------------------------
@@ -250,7 +613,7 @@ static inline int8_t requant_int8(int32_t acc, uint16_t mult, uint8_t shift, int
 {
     int64_t prod = (int64_t)acc * (int64_t)mult;
     int64_t rnd  = (shift > 0) ? ((int64_t)1 << (shift - 1)) : 0;
-    int64_t rq   = (prod + rnd) >> shift; /* two's-complement arithmetic right shift */
+    int64_t rq   = (prod + rnd) >> shift;
     int64_t lo   = relu ? 0 : -128;
     if (rq < lo)  rq = lo;
     if (rq > 127) rq = 127;

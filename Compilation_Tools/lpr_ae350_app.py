@@ -54,6 +54,10 @@ DDR_STATE_HDSEQ  = 0x0002FF08    # Last inferred complete frame, 256 at startup
 DDR_STATE_FCNT   = 0x0002FF04    # frame_cnt camera đã xử lý gần nhất
 DDR_STATE_FBSRAM = 0x0002FF10    # 1 = ép hiển thị & suy luận trên 40-BSRAM 320x240
 DDR_STATE_TPG    = 0x0002FF14    # 1 = bật bảng màu Test Pattern Generator trên HDMI
+DDR_STATE_VOTE   = 0x0002FF18    # 1 = bật bộ lọc bỏ phiếu đa số ổn định biển số
+DDR_STATE_SCNT   = 0x0002FF1C    # số frame hiện có trong cửa sổ bỏ phiếu (0..7)
+DDR_STATE_SPOS   = 0x0002FF20    # vị trí vòng ghi tiếp theo (0..6)
+DDR_STAB_RING    = 0x0002F800    # 7 slot x 20 B + scratch peak offsets
 
 UART2_BASE       = 0xF0300000    # ATCUART100 (TXD=P15, RXD=N16 trên BL616 USB-C)
 UART_RBR_THR     = 0xF0300020    # DLAB=0: RBR/THR · DLAB=1: DLL
@@ -622,31 +626,130 @@ def decode_plate_nms(logit_base, out_boxes_addr):
 
 
 def ctc_greedy_decode(logit_base, out_str_addr):
-    """Giải mã CTC 64x2x30 int8 (CHW tại logit_base):
-      - Bước 0..29 : hàng trên y=0, kênh c=0..31 -> offset c*60 + t
-      - Bước 30..59: hàng dưới y=1, kênh c=32..63 -> offset (32+c)*60 + 30 + t
-    Trả về độ dài chuỗi ký tự sạch ghi tại out_str_addr.
-    """
+    """Giải mã CTC 64x2x30 int8 kết hợp hậu kiểm luật biển số Việt Nam trên logit đỉnh."""
+    pk_base = DDR_STAB_RING + 256
+    rc_base = DDR_STAB_RING + 320
     prev = -1
+    cur_pv = -129
     out_len = 0
     for half in range(2):
         ch_off = 0 if half == 0 else 32
         row_off = 0 if half == 0 else 30
         for t in range(30):
+            col_off = ch_off * 60 + row_off + t
             best_c = 0
             best_v = -129
             for c in range(32):
-                v = mem8s[logit_base + (ch_off + c) * 60 + row_off + t]
+                v = mem8s[logit_base + col_off + c * 60]
                 if v > best_v:
                     best_v = v
                     best_c = c
-            if best_c != prev and best_c != CTC_BLANK and best_c < 31:
-                if out_len < 16:
+            if best_c != CTC_BLANK and best_c < 31:
+                if best_c == prev and out_len > 0:
+                    if best_v > cur_pv:
+                        cur_pv = best_v
+                        mem32[pk_base + ((out_len - 1) << 2)] = col_off
+                elif out_len < 15:
+                    cur_pv = best_v
+                    mem32[pk_base + (out_len << 2)] = col_off
+                    mem8[rc_base + out_len] = best_c
                     mem8[out_str_addr + out_len] = ALPHABET[best_c]
                     out_len += 1
             prev = best_c
+
+    if out_len >= 7 and out_len <= 9:
+        raw_sum = 0
+        vn_sum = 0
+        vn_base = DDR_STAB_RING + 352
+        for i in range(out_len):
+            col_off = mem32[pk_base + (i << 2)]
+            rc = mem8[rc_base + i]
+            raw_sum += mem8s[logit_base + col_off + rc * 60]
+            lo = 0
+            hi = 31
+            if i == 0:
+                lo = 1
+                hi = 10
+            elif i == 1 or i >= out_len - 4:
+                lo = 0
+                hi = 10
+            elif i == 2:
+                lo = 10
+                hi = 31
+            bc = lo
+            bv = -129
+            for c in range(lo, hi):
+                v = mem8s[logit_base + col_off + c * 60]
+                if v > bv:
+                    bv = v
+                    bc = c
+            mem8[vn_base + i] = bc
+            vn_sum += bv
+        if vn_sum + 24 >= raw_sum:
+            for i in range(out_len):
+                mem8[out_str_addr + i] = ALPHABET[mem8[vn_base + i]]
     mem8[out_str_addr + out_len] = 0
     return out_len
+
+
+def stabilize_top_plate():
+    if mem32[DDR_STATE_VOTE] == 0:
+        return
+    n_det = mem32[DDR_RESP_BUF]
+    if n_det == 0:
+        mem32[DDR_STATE_SCNT] = 0
+        mem32[DDR_STATE_SPOS] = 0
+        return
+    rec = DDR_RESP_BUF + 20
+    tlen = mem16[rec + 10]
+    if tlen < 6 or tlen > 10:
+        return
+    pos = mem32[DDR_STATE_SPOS]
+    cnt = mem32[DDR_STATE_SCNT]
+    slot = DDR_STAB_RING + pos * 20
+    mem8[slot] = tlen
+    for k in range(tlen):
+        mem8[slot + 1 + k] = mem8[rec + 12 + k]
+    pos += 1
+    if pos >= 7:
+        pos = 0
+    if cnt < 7:
+        cnt += 1
+    mem32[DDR_STATE_SPOS] = pos
+    mem32[DDR_STATE_SCNT] = cnt
+
+    # Chọn độ dài chiếm đa số trong 7 khung gần nhất
+    best_l = tlen
+    best_ln = 0
+    for l in range(6, 11):
+        ln = 0
+        for i in range(cnt):
+            if mem8[DDR_STAB_RING + i * 20] == l:
+                ln += 1
+        if ln > best_ln:
+            best_ln = ln
+            best_l = l
+
+    # Bỏ phiếu đa số theo từng vị trí ký tự p = 0..best_l-1
+    vbuf = DDR_STAB_RING + 400
+    for p in range(best_l):
+        for c in range(48, 92):
+            mem8[vbuf + c] = 0
+        bc = mem8[rec + 12 + p] if p < tlen else 48
+        bv = 0
+        for i in range(cnt):
+            sl = DDR_STAB_RING + i * 20
+            if mem8[sl] == best_l:
+                ch = mem8[sl + 1 + p]
+                if ch >= 48 and ch <= 90:
+                    nv = mem8[vbuf + ch] + 1
+                    mem8[vbuf + ch] = nv
+                    if nv > bv:
+                        bv = nv
+                        bc = ch
+        mem8[rec + 12 + p] = bc
+    mem8[rec + 12 + best_l] = 0
+    mem16[rec + 10] = best_l
 
 
 # =============================================================================
@@ -715,6 +818,8 @@ def handle_command(cmd, length):
 
     if cmd == CMD_RUN_LPR:
         mem32[DDR_STATE_HDSEQ] = 256
+        mem32[DDR_STATE_SCNT] = 0
+        mem32[DDR_STATE_SPOS] = 0
         # Phản chiếu ảnh HIL lên HDMI (nếu có màn hình) + chạy suy luận + cập nhật OSD
         if shr_u(mem32[VID_STATUS], 16) == 0xCA56:
             mem32[VID_CTRL] = 0x06          # hil_fb_mode=1, osd_en=1
@@ -874,6 +979,8 @@ def process_live_camera_frame(fcnt):
     run_lpr_on_ddr_img(native_hd)
     if native_hd:
         mem32[VID_SNAPSHOT] = 0
+    stabilize_top_plate()
+    osd_push_from_resp(mem32[DDR_RESP_BUF], mem32[DDR_RESP_BUF + 8], mem32[DDR_RESP_BUF + 12])
     uart_log_lpr_resp(fcnt)
 
 
@@ -887,18 +994,27 @@ def main():
     mem32[DDR_STATE_HDSEQ] = 256
     mem32[DDR_STATE_FBSRAM] = 0
     mem32[DDR_STATE_TPG] = 0
+    mem32[DDR_STATE_VOTE] = 1
+    mem32[DDR_STATE_SCNT] = 0
+    mem32[DDR_STATE_SPOS] = 0
     mem32[DDR_STATE_WREADY] = try_autoload_weights_from_flash()
     if shr_u(mem32[VID_STATUS], 16) == 0xCA56:
         mem32[VID_CTRL] = 0x04              # live camera mode + osd_en=1 + sharpen=1
     led_set(0x08)                           # LED3 sáng = boot OK
     uart_log_status()
-    uart_puts("[LPR-AE350] Ready (115200 8N1). s=status, 0..2=sharp, b=bsram/hd, t=tpg.\r\n")
+    uart_puts("[LPR-AE350] Ready (115200 8N1). s=status, 0..2=sharp, v=stabilizer, b=bsram/hd, t=tpg.\r\n")
 
     while True:
         # 1. Ưu tiên xử lý gói UART2 nếu PC HIL gửi xuống (non-blocking poll)
         if (mem32[UART_LSR] & 0x01) != 0:
             b0 = mem32[UART_RBR_THR] & 0xFF
             if b0 == 115 or b0 == 83 or b0 == 63:  # 's', 'S', '?' -> in trạng thái lên terminal
+                uart_log_status()
+                continue
+            if b0 == 118 or b0 == 86:              # 'v', 'V' -> bật/tắt bỏ phiếu ổn định
+                mem32[DDR_STATE_VOTE] = mem32[DDR_STATE_VOTE] ^ 1
+                mem32[DDR_STATE_SCNT] = 0
+                mem32[DDR_STATE_SPOS] = 0
                 uart_log_status()
                 continue
             if b0 == 98 or b0 == 66:               # 'b', 'B' -> chuyển BSRAM 320x240 / DDR3 HD
