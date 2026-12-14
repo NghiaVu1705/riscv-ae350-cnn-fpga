@@ -65,15 +65,6 @@ static lpr_tracker_t g_trk;
 static char          g_last_logged_raw[16];
 static uint32_t      g_same_log_skip  = 0u;
 
-/* Cached OSD MMIO words to eliminate redundant 30Hz HCLK->video_clk CDC writes */
-static uint32_t      g_osd_prev_n     = 0xFFFFFFFFu;
-static uint32_t      g_osd_prev_w[4][6];
-
-static void osd_cache_invalidate(void)
-{
-    g_osd_prev_n = 0xFFFFFFFFu;
-}
-
 static void evidence_clear(void)
 {
     g_trk.lock_age      = 0u;
@@ -224,13 +215,13 @@ static int str_hamming(const char *a, int la, const char *b, int lb)
 
 static void accum_push_plate(const char *s, int len, uint16_t w)
 {
-    for (int l = 7; l <= 10; l++) {
+    for (int l = 5; l <= 10; l++) {
         g_trk.len_acc[l] = (uint16_t)(((uint32_t)g_trk.len_acc[l] * 31u) >> 5);
     }
     g_trk.len_acc[len] = (uint16_t)(g_trk.len_acc[len] + w);
     if (g_trk.len_cnt[len] < 255u) g_trk.len_cnt[len]++;
 
-    for (int p = 0; p < len; p++) {
+    for (int p = 0; p < len && p < 10; p++) {
         for (int c = 0; c < 36; c++) {
             g_trk.char_acc[p][c] = (uint16_t)(((uint32_t)g_trk.char_acc[p][c] * 31u) >> 5);
         }
@@ -239,23 +230,27 @@ static void accum_push_plate(const char *s, int len, uint16_t w)
     }
 }
 
-/* 32-frame IIR long-memory stabilizer + 2-stage Schmitt-trigger maturity lock
- * + instant 4-frame in-place plate-swap detector (0 flicker @ 30 FPS!) */
+/* Universal MacBook-grade 32-frame IIR stabilizer:
+ *   - NEVER blocks any 5..10-char plate (shows text immediately on Frame 1!)
+ *   - Gives soft confidence bonus (+36) to clean VN civil plate patterns
+ *   - Settles in <0.25s, then engages 3.0x Schmitt-trigger anti-flicker lock
+ *   - Switches to a new plate in ~0.13s (4 consecutive reads differing by >=3 chars) */
 static int stabilizer_vote_update(const char *raw_str, int raw_len,
                                   uint16_t det_score, uint16_t ocr_conf_q4,
                                   char *out_str)
 {
     uint16_t margin_i8 = (uint16_t)(ocr_conf_q4 >> 4);
-    int valid_vn = is_valid_vn_plate(raw_str, raw_len) && (margin_i8 >= 22u);
+    int usable = (raw_len >= 5 && raw_len <= 10 && margin_i8 >= 6u);
+    int vn_ok  = usable ? is_valid_vn_plate(raw_str, raw_len) : 0;
 
-    if (valid_vn) {
-        uint16_t w = (uint16_t)(24u + (margin_i8 >> 1) + (det_score >> 2));
-        if (w > 192u) w = 192u;
+    if (usable) {
+        uint16_t w = (uint16_t)(20u + (margin_i8 >> 1) + (det_score >> 2) + (vn_ok ? 36u : 0u));
+        if (w > 210u) w = 210u;
 
-        /* Fast in-place plate-swap detector: >=4 chars differ consistently for 4 reads (~0.13s) */
-        if (g_trk.locked_len >= 7u) {
+        /* Fast in-place plate-swap detector: >=3 chars differ consistently for 4 reads (~0.13s) */
+        if (g_trk.locked_len >= 5u) {
             int hd = str_hamming(raw_str, raw_len, g_trk.locked_raw, (int)g_trk.locked_len);
-            if (hd >= 4) {
+            if (hd >= 3 && (vn_ok || raw_len >= 7)) {
                 if (g_trk.swap_streak > 0u &&
                     str_hamming(raw_str, raw_len, g_trk.swap_cand, (int)g_trk.swap_cand_len) <= 1) {
                     g_trk.swap_streak++;
@@ -278,14 +273,14 @@ static int stabilizer_vote_update(const char *raw_str, int raw_len,
         }
 
         accum_push_plate(raw_str, raw_len, w);
-        if (g_trk.locked_len >= 7u && g_trk.lock_age < 255u) g_trk.lock_age++;
+        if (g_trk.locked_len >= 5u && g_trk.lock_age < 255u) g_trk.lock_age++;
     }
 
-    /* 1. Dominant valid plate length with strong hysteresis once locked */
-    int best_L = (g_trk.locked_len >= 7u) ? (int)g_trk.locked_len : 0;
+    /* 1. Dominant plate length (fast upgrade from partial 5..7 to clean 8-char VN during warm-up) */
+    int best_L = (g_trk.locked_len >= 5u) ? (int)g_trk.locked_len : 0;
     if (g_trk.locked_len == 0u) {
         uint16_t bw = 0u;
-        for (int l = 7; l <= 10; l++) {
+        for (int l = 5; l <= 10; l++) {
             if (g_trk.len_acc[l] > bw) { bw = g_trk.len_acc[l]; best_L = l; }
         }
         if (best_L == 0) {
@@ -294,10 +289,15 @@ static int stabilizer_vote_update(const char *raw_str, int raw_len,
         }
     } else {
         uint32_t lock_lw = g_trk.len_acc[g_trk.locked_len];
-        for (int l = 7; l <= 10; l++) {
-            if (l != (int)g_trk.locked_len && g_trk.len_cnt[l] >= 12u &&
-                (uint32_t)g_trk.len_acc[l] > lock_lw * 3u + 360u) {
-                best_L = l;
+        for (int l = 5; l <= 10; l++) {
+            if (l == (int)g_trk.locked_len) continue;
+            uint32_t thr = (g_trk.lock_age < 8u && l >= 7 && (int)g_trk.locked_len < l)
+                         ? (lock_lw + 60u)
+                         : ((g_trk.lock_age < 8u) ? ((lock_lw * 3u) / 2u + 120u)
+                                                  : (lock_lw * 3u + 320u));
+            if ((uint32_t)g_trk.len_acc[l] > thr) {
+                best_L  = l;
+                lock_lw = g_trk.len_acc[l];
             }
         }
     }
@@ -323,14 +323,9 @@ static int stabilizer_vote_update(const char *raw_str, int raw_len,
     }
     consensus[best_L] = '\0';
 
-    /* 3. Two-regime Schmitt-trigger lock:
-     *    - Initial lock: >=3 valid reads (~100ms) or 2 identical high-conf reads (~66ms)
-     *    - Early settling (<12 frames = ~0.4s): 1.5x + 140 refinement
-     *    - Mature steady lock (>=12 frames): 3.0x + 360 deep anti-flicker lock! */
+    /* 3. Immediate Frame-1 lock (like MacBook) + 2-stage Schmitt-trigger anti-flicker lock */
     if (g_trk.locked_len == 0u) {
-        int fast_hi = (valid_vn && raw_len == best_L && g_trk.len_cnt[best_L] >= 2u &&
-                       margin_i8 >= 72u && str_hamming(raw_str, raw_len, consensus, best_L) == 0);
-        if ((g_trk.len_cnt[best_L] >= 3u || fast_hi) && is_valid_vn_plate(consensus, best_L)) {
+        if (vn_ok || g_trk.len_cnt[best_L] >= 2u || (raw_len >= 6 && margin_i8 >= 16u)) {
             for (int p = 0; p <= best_L; p++) g_trk.locked_raw[p] = consensus[p];
             g_trk.locked_len = (uint8_t)best_L;
             g_trk.lock_age   = 1u;
@@ -341,20 +336,15 @@ static int stabilizer_vote_update(const char *raw_str, int raw_len,
     } else if (g_trk.locked_len == (uint8_t)best_L) {
         for (int p = 0; p < best_L; p++) {
             if (consensus[p] != g_trk.locked_raw[p]) {
-                uint32_t thr = (g_trk.lock_age < 12u)
-                             ? ((pos_lock_w[p] * 3u) / 2u + 140u)
-                             : (pos_lock_w[p] * 3u + 360u);
+                uint32_t thr = (g_trk.lock_age < 8u)
+                             ? ((pos_lock_w[p] * 5u) / 4u + 80u)
+                             : (pos_lock_w[p] * 3u + 320u);
                 if (pos_best_w[p] > thr) {
-                    char tmp[16];
-                    for (int k = 0; k <= best_L; k++) tmp[k] = g_trk.locked_raw[k];
-                    tmp[p] = consensus[p];
-                    if (is_valid_vn_plate(tmp, best_L)) {
-                        g_trk.locked_raw[p] = consensus[p];
-                    }
+                    g_trk.locked_raw[p] = consensus[p];
                 }
             }
         }
-    } else if (is_valid_vn_plate(consensus, best_L)) {
+    } else {
         for (int p = 0; p <= best_L; p++) g_trk.locked_raw[p] = consensus[p];
         g_trk.locked_len = (uint8_t)best_L;
     }
@@ -500,8 +490,6 @@ static void osd_push_dets(const lpr_det_t *dets, int n_det, uint32_t det_cyc, ui
     if ((reg_read(VID_REG_STATUS) >> 16) != 0xCA56u) return;
     uint32_t n_show = (n_det > 4) ? 4u : (uint32_t)n_det;
     reg_write(VID_REG_OSD_STATS, (det_cyc + ocr_cyc) / 50000u);
-
-    /* Write slot payloads BEFORE NBOX, skipping unchanged words to avoid 30Hz CDC writes */
     for (uint32_t i = 0; i < n_show; i++) {
         uint32_t slot = VID_REG_OSD_SLOT0 + i * 28u;
         char disp[12];
@@ -513,27 +501,18 @@ static void osd_push_dets(const lpr_det_t *dets, int n_det, uint32_t det_cyc, ui
             if (tlen > 12u) tlen = 12u;
             for (uint32_t k = 0; k < 12u; k++) disp[k] = (k < tlen) ? dets[i].text[k] : ' ';
         }
+        reg_write(slot + 0u,  (((uint32_t)dets[i].y0) << 16) | ((uint32_t)dets[i].x0 & 0xFFFFu));
+        reg_write(slot + 4u,  (((uint32_t)dets[i].y1) << 16) | ((uint32_t)dets[i].x1 & 0xFFFFu));
+        reg_write(slot + 8u,  ((tlen & 0xFFu) << 8) | ((uint32_t)dets[i].score & 0xFFu));
         const uint8_t *t = (const uint8_t *)disp;
-        uint32_t sc_byte = fmt_vn ? 200u : ((uint32_t)dets[i].score & 0xFFu);
-        uint32_t words[6];
-        words[0] = (((uint32_t)dets[i].y0) << 16) | ((uint32_t)dets[i].x0 & 0xFFFFu);
-        words[1] = (((uint32_t)dets[i].y1) << 16) | ((uint32_t)dets[i].x1 & 0xFFFFu);
-        words[2] = ((tlen & 0xFFu) << 8) | sc_byte;
-        words[3] = (uint32_t)t[0] | ((uint32_t)t[1] << 8) | ((uint32_t)t[2] << 16) | ((uint32_t)t[3] << 24);
-        words[4] = (uint32_t)t[4] | ((uint32_t)t[5] << 8) | ((uint32_t)t[6] << 16) | ((uint32_t)t[7] << 24);
-        words[5] = (uint32_t)t[8] | ((uint32_t)t[9] << 8) | ((uint32_t)t[10] << 16) | ((uint32_t)t[11] << 24);
-
-        for (uint32_t k = 0; k < 6u; k++) {
-            if (g_osd_prev_n == 0xFFFFFFFFu || i >= g_osd_prev_n || g_osd_prev_w[i][k] != words[k]) {
-                reg_write(slot + k * 4u, words[k]);
-                g_osd_prev_w[i][k] = words[k];
-            }
-        }
+        uint32_t w0 = (uint32_t)t[0] | ((uint32_t)t[1] << 8) | ((uint32_t)t[2] << 16) | ((uint32_t)t[3] << 24);
+        uint32_t w1 = (uint32_t)t[4] | ((uint32_t)t[5] << 8) | ((uint32_t)t[6] << 16) | ((uint32_t)t[7] << 24);
+        uint32_t w2 = (uint32_t)t[8] | ((uint32_t)t[9] << 8) | ((uint32_t)t[10] << 16) | ((uint32_t)t[11] << 24);
+        reg_write(slot + 12u, w0);
+        reg_write(slot + 16u, w1);
+        reg_write(slot + 20u, w2);
     }
-    if (g_osd_prev_n != n_show) {
-        reg_write(VID_REG_OSD_NBOX, n_show);
-        g_osd_prev_n = n_show;
-    }
+    reg_write(VID_REG_OSD_NBOX, n_show);
 }
 
 static uint32_t try_autoload_weights_from_flash(void)
@@ -645,10 +624,37 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
             n_det = lpr_decode_plate_nms(ping, dets, LPR_MAX_DETS);
         }
         decode_cyc += ae350_rdcycle() - t2;
+        /* If center caught a large close-up plate clipped right against the 640x360 crop border,
+         * also check wide (1280x720) so close-up plates are caught whole just like MacBook! */
+        if (live_cam && n_det != 0 && center &&
+            (hx0[0] <= 332 || hx1[0] >= 948 || hy0[0] <= 190 || hy1[0] >= 530)) {
+            lpr_det_t w_dets[LPR_MAX_DETS];
+            int16_t wx0[LPR_MAX_DETS], wy0[LPR_MAX_DETS], wx1[LPR_MAX_DETS], wy1[LPR_MAX_DETS];
+            uint32_t tw0 = ae350_rdcycle();
+            lpr_hd_detector_input(frame, ping, 0);
+            uint32_t tw1 = ae350_rdcycle();
+            pre_cyc += tw1 - tw0;
+            if (use_cpu) {
+                lpr_cnn_run_model_cpu(descs, weights, DET_DESC_BASE, DET_N_LAYERS, ping, pong);
+                det_cyc += ae350_rdcycle() - tw1;
+            } else {
+                det_cyc += cnn_fpga_run(DET_DESC_BASE, DET_N_LAYERS);
+            }
+            int nw = lpr_decode_plate_hd(ping, 0, wx0, wy0, wx1, wy1, w_dets, LPR_MAX_DETS);
+            if (nw > 0 && (wx1[0] - wx0[0]) > (hx1[0] - hx0[0]) + 16) {
+                for (int k = 0; k < nw; k++) {
+                    dets[k] = w_dets[k];
+                    hx0[k] = wx0[k]; hy0[k] = wy0[k]; hx1[k] = wx1[k]; hy1[k] = wy1[k];
+                }
+                n_det = nw;
+            }
+        }
+
         if (n_det != 0) {
             if (live_cam) {
                 /* Lock view consistency; upgrade wide->center when plate enters center zone */
-                if (!center && hx0[0] >= 360 && hx1[0] <= 920 && hy0[0] >= 204 && hy1[0] <= 516)
+                if (!center && hx0[0] >= 360 && hx1[0] <= 920 && hy0[0] >= 204 && hy1[0] <= 516 &&
+                    (hx1[0] - hx0[0]) <= 500)
                     g_pref_center = 1;
                 else
                     g_pref_center = center;
@@ -674,9 +680,9 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
             if (best_iou < 20) matched_det = -1;
         }
 
-        if (n_det == 0 || (g_trk.active && matched_det < 0 && g_trk.locked_len >= 7u && g_trk.miss_cnt < 8u)) {
+        if (n_det == 0) {
             reg_write(VID_REG_SNAPSHOT, 0u);
-            if (g_trk.active && g_trk.locked_len >= 7u && g_trk.miss_cnt < 8u) {
+            if (g_trk.active && g_trk.locked_len >= 5u && g_trk.miss_cnt < 4u) {
                 g_trk.miss_cnt++;
                 lpr_det_t hold;
                 hold.x0 = g_trk.osd_x0;
@@ -690,13 +696,31 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
                 led_set(LED0_BIT | LED3_BIT);
                 return;
             }
-            if (n_det == 0) {
-                tracker_reset();
-                osd_push_dets(dets, 0, det_cyc, 0u, 1);
+            tracker_reset();
+            osd_push_dets(dets, 0, det_cyc, 0u, 1);
+            led_set(LED0_BIT | LED3_BIT);
+            return;
+        }
+
+        if (g_trk.active && matched_det < 0) {
+            /* Box jumped to a new location (IoU < 20%): hold mature lock for up to 3 frames against
+             * momentary background blip, then switch cleanly to the new detected plate! */
+            if (g_trk.lock_age >= 4u && g_trk.locked_len >= 5u && g_trk.miss_cnt < 3u) {
+                reg_write(VID_REG_SNAPSHOT, 0u);
+                g_trk.miss_cnt++;
+                lpr_det_t hold;
+                hold.x0 = g_trk.osd_x0;
+                hold.y0 = g_trk.osd_y0;
+                hold.x1 = g_trk.osd_x1;
+                hold.y1 = g_trk.osd_y1;
+                hold.score = g_trk.last_score;
+                hold.text_len = g_trk.locked_len;
+                for (uint8_t k = 0; k <= g_trk.locked_len; k++) hold.text[k] = g_trk.locked_raw[k];
+                osd_push_dets(&hold, 1, det_cyc, 0u, 1);
                 led_set(LED0_BIT | LED3_BIT);
                 return;
             }
-            /* Tracked target left for >=8 frames; switch cleanly to new candidate */
+            /* ALWAYS reset stale accumulator when switching to a new spatial target! */
             tracker_reset();
         }
 
@@ -786,11 +810,16 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
             char raw_str[16];
             int raw_len = lpr_ctc_decode_vn(pong, raw_str, 16, &ocr_conf);
             int stab_len = stabilizer_vote_update(raw_str, raw_len, dets[0].score, ocr_conf, dets[0].text);
-            if (stab_len <= 0) continue;
-            dets[0].text_len = (uint16_t)stab_len;
+            /* NEVER drop a detected bounding box! Even if OCR text is still warming up (stab_len==0),
+             * always show the green bounding box immediately on HDMI just like MacBook! */
+            if (stab_len <= 0) {
+                dets[0].text[0]  = '\0';
+                dets[0].text_len = 0u;
+            } else {
+                dets[0].text_len = (uint16_t)stab_len;
+            }
         } else {
             dets[i].text_len = (uint16_t)lpr_ctc_decode_vn(pong, dets[i].text, 16, &ocr_conf);
-            if (live_cam && dets[i].text_len < 5u) continue;
         }
 
         if (n_out != i) dets[n_out] = dets[i];
@@ -891,7 +920,6 @@ static void handle_command(uint8_t cmd, uint32_t len)
         case CMD_RUN_LPR:
             g_last_hd_seq = 256u;
             tracker_reset();
-            osd_cache_invalidate();
             if ((reg_read(VID_REG_STATUS) >> 16) == 0xCA56u) {
                 reg_write(VID_REG_CTRL, 0x06u);
                 volatile uint8_t *vfb = (volatile uint8_t *)VID_FB_BASE;
@@ -903,7 +931,6 @@ static void handle_command(uint8_t cmd, uint32_t len)
         case CMD_RUN_LPR_CPU:
             g_last_hd_seq = 256u;
             tracker_reset();
-            osd_cache_invalidate();
             run_lpr_pipeline(1, CMD_RUN_LPR_CPU, 1, 0u, 0);
             break;
 
@@ -938,7 +965,6 @@ int main(void)
             if (b0 == 'v' || b0 == 'V') {
                 g_use_stabilizer ^= 1u;
                 tracker_reset();
-                osd_cache_invalidate();
                 uart_log_status();
                 continue;
             }

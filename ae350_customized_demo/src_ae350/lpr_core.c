@@ -591,20 +591,17 @@ int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
     }
 
     const char *tpls[2];
-    int prior_q4[2] = {0, 0};
     int n_tpl = (n_seg == 7) ? 1 : 2;
     if (n_seg == 7) {
         tpls[0] = "DDLDDDD";
     } else if (n_seg == 8) {
         tpls[0] = "DDLDDDDD";
         tpls[1] = "DDLLDDDD";
-        prior_q4[0] = 96; /* +6 INT8 units prior for standard 5-digit car/4-digit moto */
     } else {
         tpls[0] = "DDLDDDDDD";
         tpls[1] = "DDLLDDDDD";
-        prior_q4[0] = 64; /* +4 INT8 units prior for standard 2-line 5-digit moto (59X1-123.45) */
     }
-
+    int prior_q4_0 = (n_seg == 8) ? 96 : ((n_seg == 9) ? 64 : 0);
     int32_t raw_sum = 0;
     for (int i = 0; i < n_seg; i++) raw_sum += lg_q4[seg_t[i]][seg_c[i]];
 
@@ -613,15 +610,16 @@ int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
     int best_chars[16];
     for (int tp = 0; tp < n_tpl; tp++) {
         int tc[16];
+        int pbonus = (tp == 0) ? prior_q4_0 : 0;
         int32_t s = score_vn_tpl_slice(lg_q4, seg_t, 0, n_seg, tpls[tp], tc);
-        if (s + prior_q4[tp] > best_sum) {
-            best_sum     = s + prior_q4[tp];
+        if (s + pbonus > best_sum) {
+            best_sum     = s + pbonus;
             best_raw_tpl = s;
             for (int i = 0; i < n_seg; i++) best_chars[i] = tc[i];
         }
     }
 
-    int use_tpl = (best_raw_tpl + 256 >= raw_sum); /* within 16 INT8 units of unconstrained max */
+    int use_tpl = (best_raw_tpl + 384 >= raw_sum); /* within 24 INT8 units of unconstrained max */
     for (int i = 0; i < n_seg; i++) {
         out_str[i] = LPR_ALPHABET[use_tpl ? best_chars[i] : seg_c[i]];
     }
