@@ -474,6 +474,26 @@ void lpr_ctc_unpack_q4(const int8_t *logits_64x2x30, int16_t lg_q4[60][32])
     }
 }
 
+static int32_t score_vn_tpl_slice(const int16_t lg_q4[60][32], const int *seg_t,
+                                  int off, int len, const char *tpl, int *out_c)
+{
+    int32_t s = 0;
+    for (int i = 0; i < len; i++) {
+        int pt = seg_t[off + i];
+        int lo = (tpl[i] == 'L') ? 10 : 0;
+        int hi = (tpl[i] == 'D') ? 10 : 31;
+        int bc = lo, bv = -32768;
+        for (int c = lo; c < hi; c++) {
+            if (i == 0 && c == 0) continue; /* VN province code first digit is 1..9 */
+            int v = lg_q4[pt][c];
+            if (v > bv) { bv = v; bc = c; }
+        }
+        out_c[i] = bc;
+        s += bv;
+    }
+    return s;
+}
+
 /* Noise-pruned + Vietnamese civil plate grammar CTC decoder on Q4 [60][32] logits */
 int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
                          char *out_str, int max_len, uint16_t *out_conf)
@@ -529,6 +549,30 @@ int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
         }
     }
 
+    /* Strip 1-column left/right border screw spikes that shifted an 8-char DDLDDDDD plate to 9 */
+    if (use_vn_prior && n_seg == 9) {
+        int dummy[16];
+        int32_t s9a = score_vn_tpl_slice(lg_q4, seg_t, 0, 9, "DDLDDDDDD", dummy) + 64;
+        int32_t s9b = score_vn_tpl_slice(lg_q4, seg_t, 0, 9, "DDLLDDDDD", dummy);
+        int32_t s9  = (s9a > s9b) ? s9a : s9b;
+        if (seg_len[0] == 1 && seg_t[0] <= 6 && seg_c[3] >= 10 && seg_c[2] < 10) {
+            int32_t s8_drop0 = score_vn_tpl_slice(lg_q4, seg_t, 1, 8, "DDLDDDDD", dummy);
+            if (s8_drop0 + seg_margin[0] + 128 >= s9) {
+                for (int i = 0; i < 8; i++) {
+                    seg_t[i]      = seg_t[i + 1];
+                    seg_c[i]      = seg_c[i + 1];
+                    seg_len[i]    = seg_len[i + 1];
+                    seg_margin[i] = seg_margin[i + 1];
+                }
+                n_seg = 8;
+            }
+        } else if (seg_len[8] == 1 && seg_t[8] >= 53 && seg_c[2] >= 10 && seg_c[3] < 10) {
+            if (seg_margin[8] <= 480) {
+                n_seg = 8;
+            }
+        }
+    }
+
     if (n_seg > max_len - 1) n_seg = max_len - 1;
     int sum_m = 0;
     for (int i = 0; i < n_seg; i++) {
@@ -547,45 +591,37 @@ int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
     }
 
     const char *tpls[2];
+    int prior_q4[2] = {0, 0};
     int n_tpl = (n_seg == 7) ? 1 : 2;
     if (n_seg == 7) {
         tpls[0] = "DDLDDDD";
     } else if (n_seg == 8) {
         tpls[0] = "DDLDDDDD";
         tpls[1] = "DDLLDDDD";
+        prior_q4[0] = 96; /* +6 INT8 units prior for standard 5-digit car/4-digit moto */
     } else {
         tpls[0] = "DDLDDDDDD";
         tpls[1] = "DDLLDDDDD";
+        prior_q4[0] = 64; /* +4 INT8 units prior for standard 2-line 5-digit moto (59X1-123.45) */
     }
 
     int32_t raw_sum = 0;
     for (int i = 0; i < n_seg; i++) raw_sum += lg_q4[seg_t[i]][seg_c[i]];
 
     int32_t best_sum = -0x3FFFFFFF;
+    int32_t best_raw_tpl = -0x3FFFFFFF;
     int best_chars[16];
     for (int tp = 0; tp < n_tpl; tp++) {
-        int32_t s = 0;
         int tc[16];
-        for (int i = 0; i < n_seg; i++) {
-            int pt = seg_t[i];
-            int lo = (tpls[tp][i] == 'L') ? 10 : 0;
-            int hi = (tpls[tp][i] == 'D') ? 10 : 31;
-            int bc = lo, bv = -32768;
-            for (int c = lo; c < hi; c++) {
-                if (i == 0 && c == 0) continue; /* VN province code first digit is 1..9 */
-                int v = lg_q4[pt][c];
-                if (v > bv) { bv = v; bc = c; }
-            }
-            tc[i] = bc;
-            s += bv;
-        }
-        if (s > best_sum) {
-            best_sum = s;
+        int32_t s = score_vn_tpl_slice(lg_q4, seg_t, 0, n_seg, tpls[tp], tc);
+        if (s + prior_q4[tp] > best_sum) {
+            best_sum     = s + prior_q4[tp];
+            best_raw_tpl = s;
             for (int i = 0; i < n_seg; i++) best_chars[i] = tc[i];
         }
     }
 
-    int use_tpl = (best_sum + 384 >= raw_sum); /* 24 INT8 units * 16 */
+    int use_tpl = (best_raw_tpl + 256 >= raw_sum); /* within 16 INT8 units of unconstrained max */
     for (int i = 0; i < n_seg; i++) {
         out_str[i] = LPR_ALPHABET[use_tpl ? best_chars[i] : seg_c[i]];
     }

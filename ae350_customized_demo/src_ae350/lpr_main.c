@@ -37,23 +37,23 @@ void *memcpy(void *dst, const void *src, size_t n)
 #define OCR_DESC_BASE       6
 #define OCR_N_LAYERS        7
 
-#define STAB_WIN            9
-
 typedef struct {
     uint8_t  active;
     uint8_t  miss_cnt;
-    uint8_t  ema_valid;
-    uint8_t  hist_cnt;
-    uint8_t  hist_pos;
-    int16_t  hx0, hy0, hx1, hy1;
+    uint8_t  lock_age;
+    uint8_t  swap_streak;
+    uint8_t  swap_cand_len;
+    uint8_t  locked_len;
+    int16_t  hx0, hy0, hx1, hy1;                 /* zero-lag OCR crop box (3px deadband) */
+    int16_t  osd_hx0, osd_hy0, osd_hx1, osd_hy1; /* smooth OSD green display box */
     int16_t  osd_x0, osd_y0, osd_x1, osd_y1;
     uint16_t last_score;
-    uint8_t  locked_len;
     char     locked_raw[16];
-    char     hist_txt[STAB_WIN][16];
-    uint8_t  hist_len[STAB_WIN];
-    uint16_t hist_w[STAB_WIN];
-    int16_t  ema_lg_q4[60][32];
+    char     swap_cand[16];
+    /* 32-frame IIR long-memory accumulator (~1.07s @ 30fps, overflow-free uint16) */
+    uint16_t len_acc[12];
+    uint8_t  len_cnt[12];
+    uint16_t char_acc[10][36];
 } lpr_tracker_t;
 
 static uint32_t      g_weights_ready  = 0u;
@@ -65,39 +65,100 @@ static lpr_tracker_t g_trk;
 static char          g_last_logged_raw[16];
 static uint32_t      g_same_log_skip  = 0u;
 
+/* Cached OSD MMIO words to eliminate redundant 30Hz HCLK->video_clk CDC writes */
+static uint32_t      g_osd_prev_n     = 0xFFFFFFFFu;
+static uint32_t      g_osd_prev_w[4][6];
+
+static void osd_cache_invalidate(void)
+{
+    g_osd_prev_n = 0xFFFFFFFFu;
+}
+
+static void evidence_clear(void)
+{
+    g_trk.lock_age      = 0u;
+    g_trk.swap_streak   = 0u;
+    g_trk.swap_cand_len = 0u;
+    g_trk.locked_len    = 0u;
+    g_trk.locked_raw[0] = '\0';
+    g_trk.swap_cand[0]  = '\0';
+    for (int l = 0; l < 12; l++) {
+        g_trk.len_acc[l] = 0u;
+        g_trk.len_cnt[l] = 0u;
+    }
+    for (int p = 0; p < 10; p++) {
+        for (int c = 0; c < 36; c++) {
+            g_trk.char_acc[p][c] = 0u;
+        }
+    }
+}
+
 static void tracker_reset(void)
 {
-    g_trk.active     = 0u;
-    g_trk.miss_cnt   = 0u;
-    g_trk.ema_valid  = 0u;
-    g_trk.hist_cnt   = 0u;
-    g_trk.hist_pos   = 0u;
-    g_trk.locked_len = 0u;
-    g_trk.locked_raw[0] = '\0';
-    g_pref_center    = 1;
+    g_trk.active   = 0u;
+    g_trk.miss_cnt = 0u;
+    evidence_clear();
+    g_pref_center  = 1;
 }
 
 static int is_digit_ch(char c)  { return (c >= '0' && c <= '9'); }
 static int is_letter_ch(char c) { return (c >= 'A' && c <= 'Z'); }
+static int iabs(int v)          { return (v < 0) ? -v : v; }
 
-/* Format raw VN plate cleanly into <=12-char OSD string (e.g. 59A-853.53) */
+static int ch_to_idx(char c)
+{
+    if (c >= '0' && c <= '9') return (int)(c - '0');
+    if (c >= 'A' && c <= 'Z') return 10 + (int)(c - 'A');
+    return -1;
+}
+
+static char idx_to_ch(int idx)
+{
+    if (idx < 10) return (char)('0' + idx);
+    return (char)('A' + (idx - 10));
+}
+
+/* Strict Vietnamese civil car & motorbike plate structure gate (7..10 chars) */
+static int is_valid_vn_plate(const char *s, int len)
+{
+    if (len < 7 || len > 10) return 0;
+    if (s[0] < '1' || s[0] > '9') return 0;
+    if (!is_digit_ch(s[1])) return 0;
+    if (!is_letter_ch(s[2])) return 0;
+    int tail_start = 3;
+    if (len == 8 && is_letter_ch(s[3])) {
+        tail_start = 4; /* e.g. 29MD-1234 */
+    } else if (len == 9) {
+        if (!(is_digit_ch(s[3]) || is_letter_ch(s[3]))) return 0; /* 59X1-123.45 / 29MD-123.45 */
+        tail_start = 4;
+    } else if (len == 10) {
+        if (!is_letter_ch(s[3]) || !is_digit_ch(s[4])) return 0; /* 29MD1-123.45 */
+        tail_start = 5;
+    }
+    for (int i = tail_start; i < len; i++) {
+        if (!is_digit_ch(s[i])) return 0;
+    }
+    return 1;
+}
+
+/* Format raw VN plate cleanly into <=12-char OSD string (e.g. 59A-853.53, 29MD1-123.45) */
 static int format_vn_plate_osd(const char *raw, int len, char *out12)
 {
     for (int i = 0; i < 12; i++) out12[i] = ' ';
     if (len <= 0) return 0;
 
-    /* Check prefix: 2 digits + 1..2 letters (+ optional 1 series digit) */
-    if (len >= 7 && len <= 9 && is_digit_ch(raw[0]) && is_digit_ch(raw[1]) && is_letter_ch(raw[2])) {
+    if (len >= 7 && len <= 10 && is_digit_ch(raw[0]) && is_digit_ch(raw[1]) && is_letter_ch(raw[2])) {
         int head_len = 3;
         int tail_len = len - 3;
-        if (tail_len > 5) {
-            /* e.g. 29MD12345 (len 9) or 59X112345 (len 9) or 29MD1234 (len 8) */
+        if (len == 10 && is_letter_ch(raw[3]) && is_digit_ch(raw[4])) {
+            head_len = 5;
+            tail_len = 5;
+        } else if (tail_len > 5) {
             if (is_letter_ch(raw[3]) || is_digit_ch(raw[3])) {
                 head_len = 4;
                 tail_len = len - 4;
             }
         } else if (len == 8 && is_letter_ch(raw[3])) {
-            /* 29MD1234 -> 29MD-1234 */
             head_len = 4;
             tail_len = 4;
         }
@@ -143,8 +204,6 @@ static int hd_iou_pct(int ax0, int ay0, int ax1, int ay1,
     return (uni > 0) ? (inter * 100) / uni : 0;
 }
 
-static int iabs(int v) { return (v < 0) ? -v : v; }
-
 static int str_eq_n(const char *a, const char *b, int n)
 {
     for (int i = 0; i < n; i++) {
@@ -153,104 +212,149 @@ static int str_eq_n(const char *a, const char *b, int n)
     return a[n] == '\0' && b[n] == '\0';
 }
 
-/* Push new frame OCR read into 9-frame confidence-weighted per-char voter
- * with hysteresis anti-flicker lock (matches & surpasses MacBook PlateStabilizer) */
+static int str_hamming(const char *a, int la, const char *b, int lb)
+{
+    int n = (la < lb) ? la : lb;
+    int d = iabs(la - lb);
+    for (int i = 0; i < n; i++) {
+        if (a[i] != b[i]) d++;
+    }
+    return d;
+}
+
+static void accum_push_plate(const char *s, int len, uint16_t w)
+{
+    for (int l = 7; l <= 10; l++) {
+        g_trk.len_acc[l] = (uint16_t)(((uint32_t)g_trk.len_acc[l] * 31u) >> 5);
+    }
+    g_trk.len_acc[len] = (uint16_t)(g_trk.len_acc[len] + w);
+    if (g_trk.len_cnt[len] < 255u) g_trk.len_cnt[len]++;
+
+    for (int p = 0; p < len; p++) {
+        for (int c = 0; c < 36; c++) {
+            g_trk.char_acc[p][c] = (uint16_t)(((uint32_t)g_trk.char_acc[p][c] * 31u) >> 5);
+        }
+        int ci = ch_to_idx(s[p]);
+        if (ci >= 0) g_trk.char_acc[p][ci] = (uint16_t)(g_trk.char_acc[p][ci] + w);
+    }
+}
+
+/* 32-frame IIR long-memory stabilizer + 2-stage Schmitt-trigger maturity lock
+ * + instant 4-frame in-place plate-swap detector (0 flicker @ 30 FPS!) */
 static int stabilizer_vote_update(const char *raw_str, int raw_len,
-                                  uint16_t det_score, uint16_t ocr_conf,
+                                  uint16_t det_score, uint16_t ocr_conf_q4,
                                   char *out_str)
 {
-    if (raw_len >= 6 && raw_len <= 10) {
-        uint16_t w = (uint16_t)(16u + (ocr_conf >> 3) + (det_score >> 2));
-        if (raw_len >= 7 && raw_len <= 9 &&
-            is_digit_ch(raw_str[0]) && is_digit_ch(raw_str[1]) && is_letter_ch(raw_str[2])) {
-            w = (uint16_t)(w + 28u);
+    uint16_t margin_i8 = (uint16_t)(ocr_conf_q4 >> 4);
+    int valid_vn = is_valid_vn_plate(raw_str, raw_len) && (margin_i8 >= 22u);
+
+    if (valid_vn) {
+        uint16_t w = (uint16_t)(24u + (margin_i8 >> 1) + (det_score >> 2));
+        if (w > 192u) w = 192u;
+
+        /* Fast in-place plate-swap detector: >=4 chars differ consistently for 4 reads (~0.13s) */
+        if (g_trk.locked_len >= 7u) {
+            int hd = str_hamming(raw_str, raw_len, g_trk.locked_raw, (int)g_trk.locked_len);
+            if (hd >= 4) {
+                if (g_trk.swap_streak > 0u &&
+                    str_hamming(raw_str, raw_len, g_trk.swap_cand, (int)g_trk.swap_cand_len) <= 1) {
+                    g_trk.swap_streak++;
+                } else {
+                    for (int k = 0; k <= raw_len; k++) g_trk.swap_cand[k] = raw_str[k];
+                    g_trk.swap_cand_len = (uint8_t)raw_len;
+                    g_trk.swap_streak   = 1u;
+                }
+                if (g_trk.swap_streak >= 4u) {
+                    char seed[16];
+                    int slen = (int)g_trk.swap_cand_len;
+                    for (int k = 0; k <= slen; k++) seed[k] = g_trk.swap_cand[k];
+                    evidence_clear();
+                    accum_push_plate(seed, slen, w);
+                    accum_push_plate(seed, slen, w);
+                }
+            } else {
+                g_trk.swap_streak = 0u;
+            }
         }
-        uint8_t slot = g_trk.hist_pos;
-        for (int k = 0; k < raw_len; k++) g_trk.hist_txt[slot][k] = raw_str[k];
-        g_trk.hist_txt[slot][raw_len] = '\0';
-        g_trk.hist_len[slot] = (uint8_t)raw_len;
-        g_trk.hist_w[slot]   = w;
-        g_trk.hist_pos = (uint8_t)((slot + 1u) % STAB_WIN);
-        if (g_trk.hist_cnt < STAB_WIN) g_trk.hist_cnt++;
+
+        accum_push_plate(raw_str, raw_len, w);
+        if (g_trk.locked_len >= 7u && g_trk.lock_age < 255u) g_trk.lock_age++;
     }
 
-    if (g_trk.hist_cnt == 0u) {
-        for (int k = 0; k < raw_len; k++) out_str[k] = raw_str[k];
-        out_str[raw_len] = '\0';
-        return raw_len;
-    }
-
-    /* 1. Find dominant plate length in rolling 9-frame window (with lock hysteresis) */
-    uint32_t len_w[12];
-    uint8_t  len_n[12];
-    for (int l = 0; l < 12; l++) { len_w[l] = 0u; len_n[l] = 0u; }
-    for (uint8_t i = 0; i < g_trk.hist_cnt; i++) {
-        uint8_t l = g_trk.hist_len[i];
-        if (l >= 6u && l <= 10u) {
-            len_w[l] += g_trk.hist_w[i];
-            len_n[l]++;
+    /* 1. Dominant valid plate length with strong hysteresis once locked */
+    int best_L = (g_trk.locked_len >= 7u) ? (int)g_trk.locked_len : 0;
+    if (g_trk.locked_len == 0u) {
+        uint16_t bw = 0u;
+        for (int l = 7; l <= 10; l++) {
+            if (g_trk.len_acc[l] > bw) { bw = g_trk.len_acc[l]; best_L = l; }
+        }
+        if (best_L == 0) {
+            out_str[0] = '\0';
+            return 0;
+        }
+    } else {
+        uint32_t lock_lw = g_trk.len_acc[g_trk.locked_len];
+        for (int l = 7; l <= 10; l++) {
+            if (l != (int)g_trk.locked_len && g_trk.len_cnt[l] >= 12u &&
+                (uint32_t)g_trk.len_acc[l] > lock_lw * 3u + 360u) {
+                best_L = l;
+            }
         }
     }
 
-    int best_L = (g_trk.locked_len >= 6u) ? (int)g_trk.locked_len : raw_len;
-    uint32_t best_Lw = 0u;
-    for (int l = 6; l <= 10; l++) {
-        uint32_t eff_w = len_w[l];
-        if ((uint8_t)l == g_trk.locked_len) eff_w = (eff_w * 5u) / 4u + 24u;
-        if (eff_w > best_Lw) {
-            best_Lw = eff_w;
-            best_L  = l;
-        }
-    }
-
-    /* 2. Per-character-position confidence-weighted majority vote across length==best_L */
+    /* 2. Per-character-position consensus across 32-frame IIR accumulator */
     char consensus[16];
     uint32_t pos_best_w[16];
     uint32_t pos_lock_w[16];
     for (int p = 0; p < best_L; p++) {
-        uint32_t cvote[128];
-        for (int c = '0'; c <= 'Z'; c++) cvote[c] = 0u;
-        for (uint8_t i = 0; i < g_trk.hist_cnt; i++) {
-            if (g_trk.hist_len[i] == (uint8_t)best_L) {
-                uint8_t ch = (uint8_t)g_trk.hist_txt[i][p];
-                if (ch >= '0' && ch <= 'Z') cvote[ch] += g_trk.hist_w[i];
-            }
-        }
-        char bc = '0';
+        int bc = 0;
         uint32_t bw = 0u;
-        for (int c = '0'; c <= 'Z'; c++) {
-            if (cvote[c] > bw) { bw = cvote[c]; bc = (char)c; }
+        for (int c = 0; c < 36; c++) {
+            if (g_trk.char_acc[p][c] > bw) { bw = g_trk.char_acc[p][c]; bc = c; }
         }
-        consensus[p]  = bc;
+        consensus[p]  = idx_to_ch(bc);
         pos_best_w[p] = bw;
         if (g_trk.locked_len == (uint8_t)best_L) {
-            uint8_t lch = (uint8_t)g_trk.locked_raw[p];
-            pos_lock_w[p] = (lch >= '0' && lch <= 'Z') ? cvote[lch] : 0u;
+            int lci = ch_to_idx(g_trk.locked_raw[p]);
+            pos_lock_w[p] = (lci >= 0) ? g_trk.char_acc[p][lci] : 0u;
         } else {
             pos_lock_w[p] = 0u;
         }
     }
     consensus[best_L] = '\0';
 
-    /* 3. Hysteresis lock update: prevent back-and-forth oscillation on close digits */
+    /* 3. Two-regime Schmitt-trigger lock:
+     *    - Initial lock: >=3 valid reads (~100ms) or 2 identical high-conf reads (~66ms)
+     *    - Early settling (<12 frames = ~0.4s): 1.5x + 140 refinement
+     *    - Mature steady lock (>=12 frames): 3.0x + 360 deep anti-flicker lock! */
     if (g_trk.locked_len == 0u) {
-        if (len_n[best_L] >= 2u || (raw_len >= 7 && ocr_conf >= 176u)) {
+        int fast_hi = (valid_vn && raw_len == best_L && g_trk.len_cnt[best_L] >= 2u &&
+                       margin_i8 >= 72u && str_hamming(raw_str, raw_len, consensus, best_L) == 0);
+        if ((g_trk.len_cnt[best_L] >= 3u || fast_hi) && is_valid_vn_plate(consensus, best_L)) {
             for (int p = 0; p <= best_L; p++) g_trk.locked_raw[p] = consensus[p];
             g_trk.locked_len = (uint8_t)best_L;
+            g_trk.lock_age   = 1u;
         } else {
-            /* Wait 1 more frame (~60 ms) before flashing unconfirmed low-conf text */
             out_str[0] = '\0';
             return 0;
         }
     } else if (g_trk.locked_len == (uint8_t)best_L) {
         for (int p = 0; p < best_L; p++) {
             if (consensus[p] != g_trk.locked_raw[p]) {
-                if (pos_best_w[p] > (pos_lock_w[p] * 5u) / 4u + 24u) {
-                    g_trk.locked_raw[p] = consensus[p];
+                uint32_t thr = (g_trk.lock_age < 12u)
+                             ? ((pos_lock_w[p] * 3u) / 2u + 140u)
+                             : (pos_lock_w[p] * 3u + 360u);
+                if (pos_best_w[p] > thr) {
+                    char tmp[16];
+                    for (int k = 0; k <= best_L; k++) tmp[k] = g_trk.locked_raw[k];
+                    tmp[p] = consensus[p];
+                    if (is_valid_vn_plate(tmp, best_L)) {
+                        g_trk.locked_raw[p] = consensus[p];
+                    }
                 }
             }
         }
-    } else if (len_n[best_L] >= 3u) {
+    } else if (is_valid_vn_plate(consensus, best_L)) {
         for (int p = 0; p <= best_L; p++) g_trk.locked_raw[p] = consensus[p];
         g_trk.locked_len = (uint8_t)best_L;
     }
@@ -395,8 +499,9 @@ static void osd_push_dets(const lpr_det_t *dets, int n_det, uint32_t det_cyc, ui
 {
     if ((reg_read(VID_REG_STATUS) >> 16) != 0xCA56u) return;
     uint32_t n_show = (n_det > 4) ? 4u : (uint32_t)n_det;
-    reg_write(VID_REG_OSD_NBOX, n_show);
     reg_write(VID_REG_OSD_STATS, (det_cyc + ocr_cyc) / 50000u);
+
+    /* Write slot payloads BEFORE NBOX, skipping unchanged words to avoid 30Hz CDC writes */
     for (uint32_t i = 0; i < n_show; i++) {
         uint32_t slot = VID_REG_OSD_SLOT0 + i * 28u;
         char disp[12];
@@ -408,16 +513,26 @@ static void osd_push_dets(const lpr_det_t *dets, int n_det, uint32_t det_cyc, ui
             if (tlen > 12u) tlen = 12u;
             for (uint32_t k = 0; k < 12u; k++) disp[k] = (k < tlen) ? dets[i].text[k] : ' ';
         }
-        reg_write(slot + 0u,  (((uint32_t)dets[i].y0) << 16) | ((uint32_t)dets[i].x0 & 0xFFFFu));
-        reg_write(slot + 4u,  (((uint32_t)dets[i].y1) << 16) | ((uint32_t)dets[i].x1 & 0xFFFFu));
-        reg_write(slot + 8u,  ((tlen & 0xFFu) << 8) | ((uint32_t)dets[i].score & 0xFFu));
         const uint8_t *t = (const uint8_t *)disp;
-        uint32_t w0 = (uint32_t)t[0] | ((uint32_t)t[1] << 8) | ((uint32_t)t[2] << 16) | ((uint32_t)t[3] << 24);
-        uint32_t w1 = (uint32_t)t[4] | ((uint32_t)t[5] << 8) | ((uint32_t)t[6] << 16) | ((uint32_t)t[7] << 24);
-        uint32_t w2 = (uint32_t)t[8] | ((uint32_t)t[9] << 8) | ((uint32_t)t[10] << 16) | ((uint32_t)t[11] << 24);
-        reg_write(slot + 12u, w0);
-        reg_write(slot + 16u, w1);
-        reg_write(slot + 20u, w2);
+        uint32_t sc_byte = fmt_vn ? 200u : ((uint32_t)dets[i].score & 0xFFu);
+        uint32_t words[6];
+        words[0] = (((uint32_t)dets[i].y0) << 16) | ((uint32_t)dets[i].x0 & 0xFFFFu);
+        words[1] = (((uint32_t)dets[i].y1) << 16) | ((uint32_t)dets[i].x1 & 0xFFFFu);
+        words[2] = ((tlen & 0xFFu) << 8) | sc_byte;
+        words[3] = (uint32_t)t[0] | ((uint32_t)t[1] << 8) | ((uint32_t)t[2] << 16) | ((uint32_t)t[3] << 24);
+        words[4] = (uint32_t)t[4] | ((uint32_t)t[5] << 8) | ((uint32_t)t[6] << 16) | ((uint32_t)t[7] << 24);
+        words[5] = (uint32_t)t[8] | ((uint32_t)t[9] << 8) | ((uint32_t)t[10] << 16) | ((uint32_t)t[11] << 24);
+
+        for (uint32_t k = 0; k < 6u; k++) {
+            if (g_osd_prev_n == 0xFFFFFFFFu || i >= g_osd_prev_n || g_osd_prev_w[i][k] != words[k]) {
+                reg_write(slot + k * 4u, words[k]);
+                g_osd_prev_w[i][k] = words[k];
+            }
+        }
+    }
+    if (g_osd_prev_n != n_show) {
+        reg_write(VID_REG_OSD_NBOX, n_show);
+        g_osd_prev_n = n_show;
     }
 }
 
@@ -543,78 +658,110 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
         center = !center;
     }
 
-    /* Live camera missed-frame hold (prevents 1-2 frame glare/shake from blinking OSD) */
-    if (live_cam && g_use_stabilizer && n_det == 0) {
-        reg_write(VID_REG_SNAPSHOT, 0u);
-        if (g_trk.active && g_trk.locked_len >= 6u && g_trk.miss_cnt < 3u) {
-            g_trk.miss_cnt++;
-            g_trk.ema_valid = 0u;
-            lpr_det_t hold;
-            hold.x0 = g_trk.osd_x0;
-            hold.y0 = g_trk.osd_y0;
-            hold.x1 = g_trk.osd_x1;
-            hold.y1 = g_trk.osd_y1;
-            hold.score = g_trk.last_score;
-            hold.text_len = g_trk.locked_len;
-            for (uint8_t k = 0; k <= g_trk.locked_len; k++) hold.text[k] = g_trk.locked_raw[k];
-            osd_push_dets(&hold, 1, det_cyc, 0u, 1);
-            led_set(LED0_BIT | LED3_BIT);
-            return;
+    /* Stage A: Target-Locked Spatial Association + Dropout Hold (anti-box-hijack) */
+    if (live_cam && g_use_stabilizer) {
+        int matched_det = -1;
+        if (g_trk.active && n_det > 0) {
+            int best_iou = 0;
+            for (int k = 0; k < n_det; k++) {
+                int iou = hd_iou_pct(hx0[k], hy0[k], hx1[k], hy1[k],
+                                     g_trk.hx0, g_trk.hy0, g_trk.hx1, g_trk.hy1);
+                if (iou > best_iou) {
+                    best_iou    = iou;
+                    matched_det = k;
+                }
+            }
+            if (best_iou < 20) matched_det = -1;
         }
-        tracker_reset();
-        osd_push_dets(dets, 0, det_cyc, 0u, 1);
-        led_set(LED0_BIT | LED3_BIT);
-        return;
-    }
 
-    /* Stage A: Sub-pixel HD Bounding-Box Deadband + EMA Motion Smoothing */
-    if (live_cam && g_use_stabilizer && n_det > 0) {
-        int iou = g_trk.active ? hd_iou_pct(hx0[0], hy0[0], hx1[0], hy1[0],
-                                            g_trk.hx0, g_trk.hy0, g_trk.hx1, g_trk.hy1) : 0;
-        if (!g_trk.active || iou < 30) {
-            if (iou < 15) tracker_reset();
-            g_trk.active    = 1u;
-            g_trk.miss_cnt  = 0u;
-            g_trk.ema_valid = 0u;
+        if (n_det == 0 || (g_trk.active && matched_det < 0 && g_trk.locked_len >= 7u && g_trk.miss_cnt < 8u)) {
+            reg_write(VID_REG_SNAPSHOT, 0u);
+            if (g_trk.active && g_trk.locked_len >= 7u && g_trk.miss_cnt < 8u) {
+                g_trk.miss_cnt++;
+                lpr_det_t hold;
+                hold.x0 = g_trk.osd_x0;
+                hold.y0 = g_trk.osd_y0;
+                hold.x1 = g_trk.osd_x1;
+                hold.y1 = g_trk.osd_y1;
+                hold.score = g_trk.last_score;
+                hold.text_len = g_trk.locked_len;
+                for (uint8_t k = 0; k <= g_trk.locked_len; k++) hold.text[k] = g_trk.locked_raw[k];
+                osd_push_dets(&hold, 1, det_cyc, 0u, 1);
+                led_set(LED0_BIT | LED3_BIT);
+                return;
+            }
+            if (n_det == 0) {
+                tracker_reset();
+                osd_push_dets(dets, 0, det_cyc, 0u, 1);
+                led_set(LED0_BIT | LED3_BIT);
+                return;
+            }
+            /* Tracked target left for >=8 frames; switch cleanly to new candidate */
+            tracker_reset();
+        }
+
+        if (matched_det > 0) {
+            lpr_det_t td = dets[0]; dets[0] = dets[matched_det]; dets[matched_det] = td;
+            int16_t s;
+            s = hx0[0]; hx0[0] = hx0[matched_det]; hx0[matched_det] = s;
+            s = hy0[0]; hy0[0] = hy0[matched_det]; hy0[matched_det] = s;
+            s = hx1[0]; hx1[0] = hx1[matched_det]; hx1[matched_det] = s;
+            s = hy1[0]; hy1[0] = hy1[matched_det]; hy1[matched_det] = s;
+        }
+
+        /* Zero-lag OCR crop box (3px deadband when still; instant follow when moving!) */
+        if (!g_trk.active) {
+            g_trk.active   = 1u;
+            g_trk.miss_cnt = 0u;
             g_trk.hx0 = hx0[0]; g_trk.hy0 = hy0[0];
             g_trk.hx1 = hx1[0]; g_trk.hy1 = hy1[0];
+            g_trk.osd_hx0 = hx0[0]; g_trk.osd_hy0 = hy0[0];
+            g_trk.osd_hx1 = hx1[0]; g_trk.osd_hy1 = hy1[0];
         } else {
             g_trk.miss_cnt = 0u;
-            int d0 = iabs(hx0[0] - g_trk.hx0);
+            int md = iabs(hx0[0] - g_trk.hx0);
             int d1 = iabs(hy0[0] - g_trk.hy0);
             int d2 = iabs(hx1[0] - g_trk.hx1);
             int d3 = iabs(hy1[0] - g_trk.hy1);
-            int md = d0;
             if (d1 > md) md = d1;
             if (d2 > md) md = d2;
             if (d3 > md) md = d3;
-
-            if (md <= 4) {
-                /* Deadband: hold crop box 100% stationary against 1-cell jitter */
-            } else if (md <= 24) {
-                g_trk.hx0 = (int16_t)((3 * g_trk.hx0 + hx0[0] + 2) >> 2);
-                g_trk.hy0 = (int16_t)((3 * g_trk.hy0 + hy0[0] + 2) >> 2);
-                g_trk.hx1 = (int16_t)((3 * g_trk.hx1 + hx1[0] + 2) >> 2);
-                g_trk.hy1 = (int16_t)((3 * g_trk.hy1 + hy1[0] + 2) >> 2);
-            } else {
-                g_trk.hx0 = (int16_t)((g_trk.hx0 + hx0[0] + 1) >> 1);
-                g_trk.hy0 = (int16_t)((g_trk.hy0 + hy0[0] + 1) >> 1);
-                g_trk.hx1 = (int16_t)((g_trk.hx1 + hx1[0] + 1) >> 1);
-                g_trk.hy1 = (int16_t)((g_trk.hy1 + hy1[0] + 1) >> 1);
+            if (md > 3) {
+                g_trk.hx0 = hx0[0]; g_trk.hy0 = hy0[0];
+                g_trk.hx1 = hx1[0]; g_trk.hy1 = hy1[0];
             }
-            if (md > 14) g_trk.ema_valid = 0u;
+
+            /* Separate smooth OSD green display box (5px deadband + gentle 1/2 glide) */
+            int omd = iabs(hx0[0] - g_trk.osd_hx0);
+            int od1 = iabs(hy0[0] - g_trk.osd_hy0);
+            int od2 = iabs(hx1[0] - g_trk.osd_hx1);
+            int od3 = iabs(hy1[0] - g_trk.osd_hy1);
+            if (od1 > omd) omd = od1;
+            if (od2 > omd) omd = od2;
+            if (od3 > omd) omd = od3;
+            if (omd > 5 && omd <= 40) {
+                g_trk.osd_hx0 = (int16_t)((g_trk.osd_hx0 + hx0[0] + 1) >> 1);
+                g_trk.osd_hy0 = (int16_t)((g_trk.osd_hy0 + hy0[0] + 1) >> 1);
+                g_trk.osd_hx1 = (int16_t)((g_trk.osd_hx1 + hx1[0] + 1) >> 1);
+                g_trk.osd_hy1 = (int16_t)((g_trk.osd_hy1 + hy1[0] + 1) >> 1);
+            } else if (omd > 40) {
+                g_trk.osd_hx0 = hx0[0]; g_trk.osd_hy0 = hy0[0];
+                g_trk.osd_hx1 = hx1[0]; g_trk.osd_hy1 = hy1[0];
+            }
         }
         hx0[0] = g_trk.hx0; hy0[0] = g_trk.hy0;
         hx1[0] = g_trk.hx1; hy1[0] = g_trk.hy1;
-        dets[0].x0 = (int16_t)((g_trk.hx0 + 2) / 4);
-        dets[0].y0 = (int16_t)((g_trk.hy0 + 1) / 3);
-        dets[0].x1 = (int16_t)((g_trk.hx1 + 2) / 4);
-        dets[0].y1 = (int16_t)((g_trk.hy1 + 1) / 3);
+        dets[0].x0 = (int16_t)((g_trk.osd_hx0 + 2) / 4);
+        dets[0].y0 = (int16_t)((g_trk.osd_hy0 + 1) / 3);
+        dets[0].x1 = (int16_t)((g_trk.osd_hx1 + 2) / 4);
+        dets[0].y1 = (int16_t)((g_trk.osd_hy1 + 1) / 3);
         if (dets[0].x1 > 319) dets[0].x1 = 319;
         if (dets[0].y1 > 239) dets[0].y1 = 239;
         g_trk.osd_x0 = dets[0].x0; g_trk.osd_y0 = dets[0].y0;
         g_trk.osd_x1 = dets[0].x1; g_trk.osd_y1 = dets[0].y1;
         g_trk.last_score = dets[0].score;
+        /* Keep primary tracked plate clean on OSD without spurious secondary flickers */
+        n_det = 1;
     }
 
     uint32_t t3 = ae350_rdcycle();
@@ -636,24 +783,8 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
 
         uint16_t ocr_conf = 0u;
         if (live_cam && g_use_stabilizer && i == 0) {
-            /* Stage B: Temporal Q4 CTC Logit EMA across steady frames */
-            int16_t cur_q4[60][32];
-            lpr_ctc_unpack_q4(pong, cur_q4);
-            if (!g_trk.ema_valid) {
-                for (int t = 0; t < 60; t++)
-                    for (int c = 0; c < 32; c++)
-                        g_trk.ema_lg_q4[t][c] = cur_q4[t][c];
-                g_trk.ema_valid = 1u;
-            } else {
-                for (int t = 0; t < 60; t++)
-                    for (int c = 0; c < 32; c++)
-                        g_trk.ema_lg_q4[t][c] = (int16_t)((6 * (int32_t)g_trk.ema_lg_q4[t][c]
-                                                         + 10 * (int32_t)cur_q4[t][c] + 8) >> 4);
-            }
             char raw_str[16];
-            int raw_len = lpr_ctc_decode_q4_vn(g_trk.ema_lg_q4, 1, raw_str, 16, &ocr_conf);
-
-            /* Stage C: 9-frame confidence-weighted per-char consensus + hysteresis */
+            int raw_len = lpr_ctc_decode_vn(pong, raw_str, 16, &ocr_conf);
             int stab_len = stabilizer_vote_update(raw_str, raw_len, dets[0].score, ocr_conf, dets[0].text);
             if (stab_len <= 0) continue;
             dets[0].text_len = (uint16_t)stab_len;
@@ -760,6 +891,7 @@ static void handle_command(uint8_t cmd, uint32_t len)
         case CMD_RUN_LPR:
             g_last_hd_seq = 256u;
             tracker_reset();
+            osd_cache_invalidate();
             if ((reg_read(VID_REG_STATUS) >> 16) == 0xCA56u) {
                 reg_write(VID_REG_CTRL, 0x06u);
                 volatile uint8_t *vfb = (volatile uint8_t *)VID_FB_BASE;
@@ -771,6 +903,7 @@ static void handle_command(uint8_t cmd, uint32_t len)
         case CMD_RUN_LPR_CPU:
             g_last_hd_seq = 256u;
             tracker_reset();
+            osd_cache_invalidate();
             run_lpr_pipeline(1, CMD_RUN_LPR_CPU, 1, 0u, 0);
             break;
 
@@ -805,6 +938,7 @@ int main(void)
             if (b0 == 'v' || b0 == 'V') {
                 g_use_stabilizer ^= 1u;
                 tracker_reset();
+                osd_cache_invalidate();
                 uart_log_status();
                 continue;
             }

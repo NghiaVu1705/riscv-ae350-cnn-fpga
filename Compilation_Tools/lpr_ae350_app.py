@@ -696,41 +696,59 @@ def stabilize_top_plate():
     if mem32[DDR_STATE_VOTE] == 0:
         return
     n_det = mem32[DDR_RESP_BUF]
+    lock_buf = DDR_STAB_RING + 900
+    ring_base = DDR_STAB_RING + 512
     if n_det == 0:
         mem32[DDR_STATE_SCNT] = 0
         mem32[DDR_STATE_SPOS] = 0
+        mem8[lock_buf] = 0
         return
     rec = DDR_RESP_BUF + 20
     tlen = mem16[rec + 10]
-    if tlen < 6 or tlen > 10:
-        return
-    pos = mem32[DDR_STATE_SPOS]
-    cnt = mem32[DDR_STATE_SCNT]
-    slot = DDR_STAB_RING + pos * 20
-    mem8[slot] = tlen
-    for k in range(tlen):
-        mem8[slot + 1 + k] = mem8[rec + 12 + k]
-    pos += 1
-    if pos >= 7:
-        pos = 0
-    if cnt < 7:
-        cnt += 1
-    mem32[DDR_STATE_SPOS] = pos
-    mem32[DDR_STATE_SCNT] = cnt
+    c0 = mem8[rec + 12]
+    c1 = mem8[rec + 13]
+    c2 = mem8[rec + 14]
+    valid_vn = 0
+    if tlen >= 7 and tlen <= 9:
+        if c0 >= 49 and c0 <= 57 and c1 >= 48 and c1 <= 57 and c2 >= 65 and c2 <= 90:
+            valid_vn = 1
 
-    # Chọn độ dài chiếm đa số trong 7 khung gần nhất
-    best_l = tlen
+    cnt = mem32[DDR_STATE_SCNT]
+    pos = mem32[DDR_STATE_SPOS]
+    if cnt == 0:
+        mem8[lock_buf] = 0
+
+    if valid_vn != 0:
+        slot = ring_base + pos * 20
+        mem8[slot] = tlen
+        for k in range(tlen):
+            mem8[slot + 1 + k] = mem8[rec + 12 + k]
+        pos += 1
+        if pos >= 15:
+            pos = 0
+        if cnt < 15:
+            cnt += 1
+        mem32[DDR_STATE_SPOS] = pos
+        mem32[DDR_STATE_SCNT] = cnt
+
+    if cnt == 0:
+        return
+
+    # Chọn độ dài chiếm đa số trong 15 khung gần nhất (kèm trễ khóa Hysteresis)
+    lock_l = mem8[lock_buf]
+    best_l = lock_l if (lock_l >= 7 and lock_l <= 9) else tlen
     best_ln = 0
-    for l in range(6, 11):
+    for l in range(7, 10):
         ln = 0
         for i in range(cnt):
-            if mem8[DDR_STAB_RING + i * 20] == l:
+            if mem8[ring_base + i * 20] == l:
                 ln += 1
-        if ln > best_ln:
-            best_ln = ln
+        eff = ln * 2 + 2 if l == lock_l else ln
+        if eff > best_ln:
+            best_ln = eff
             best_l = l
 
-    # Bỏ phiếu đa số theo từng vị trí ký tự p = 0..best_l-1
+    # Bỏ phiếu đa số theo từng vị trí ký tự p = 0..best_l-1 kèm khóa Schmitt 2x
     vbuf = DDR_STAB_RING + 400
     for p in range(best_l):
         for c in range(48, 92):
@@ -738,7 +756,7 @@ def stabilize_top_plate():
         bc = mem8[rec + 12 + p] if p < tlen else 48
         bv = 0
         for i in range(cnt):
-            sl = DDR_STAB_RING + i * 20
+            sl = ring_base + i * 20
             if mem8[sl] == best_l:
                 ch = mem8[sl + 1 + p]
                 if ch >= 48 and ch <= 90:
@@ -747,7 +765,14 @@ def stabilize_top_plate():
                     if nv > bv:
                         bv = nv
                         bc = ch
+        if lock_l == best_l:
+            lch = mem8[lock_buf + 1 + p]
+            lv = mem8[vbuf + lch] if (lch >= 48 and lch <= 90) else 0
+            if bc != lch and bv <= lv * 2 + 2:
+                bc = lch
+        mem8[lock_buf + 1 + p] = bc
         mem8[rec + 12 + p] = bc
+    mem8[lock_buf] = best_l
     mem8[rec + 12 + best_l] = 0
     mem16[rec + 10] = best_l
 
