@@ -187,9 +187,9 @@ static void rescue_extreme_exposure_160x48(uint8_t gbuf[48 * 160], int8_t *dst)
     int span = p_hi - p_lo;
 
     /* Leave normal exposures 100% untouched (bit-exact with MacBook OpenCV);
-     * ONLY stretch when phone glare (p_lo > 110) or deep shadow (p_hi < 130)
-     * shifts the plate completely to one side of INT8 zero (128). */
-    if (span >= 18 && (p_lo > 110 || p_hi < 130)) {
+     * ONLY stretch when phone glare (p_lo >= 126) or deep shadow (p_hi <= 128)
+     * shifts the plate's [p6, p90] range onto one side of INT8 zero (128). */
+    if (span >= 18 && (p_lo >= 126 || p_hi <= 128)) {
         for (int i = 0; i < 48 * 160; ++i) {
             int v = 32 + ((int)gbuf[i] - p_lo) * 196 / span;
             if (v < 0)   v = 0;
@@ -478,9 +478,9 @@ int lpr_decode_plate_hd(const int8_t *logits_5x8x10, int center,
                         int16_t *hx0, int16_t *hy0, int16_t *hx1, int16_t *hy1,
                         lpr_det_t *out_dets, int max_dets)
 {
-    lpr_det_t cand[16];
+    lpr_det_t cand[LPR_MAX_CAND];
     int16_t cx0[LPR_MAX_CAND], cy0[LPR_MAX_CAND], cx1[LPR_MAX_CAND], cy1[LPR_MAX_CAND];
-    uint8_t alive[16];
+    uint8_t alive[LPR_MAX_CAND];
     int n_cand = 0;
     int ox = center ? 320 : 0;
     int oy = center ? 180 : 0;
