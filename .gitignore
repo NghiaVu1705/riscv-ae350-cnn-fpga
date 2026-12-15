@@ -35,3 +35,4 @@ venv/
 !/Data/Models/
 !/Data/Samples/
 Software/Labeling/data/
+captures/

@@ -46,6 +46,10 @@ int  lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
 int  lpr_ctc_decode_vn(const int8_t *logits_64x2x30, char *out_str,
                        int max_len, uint16_t *out_conf);
 
+/* Number of RGB565 halfwords read from the pinned DDR3 snapshot (board cost diagnostic) */
+extern uint32_t lpr_hd_reads;
+uint8_t lpr_hd_gray_at(const volatile uint16_t *rgb565, int x, int y);
+
 /* Bit-exact INT8 CPU CNN runner (100% matches Verilog RTL & Python Golden Model) */
 void lpr_cnn_run_layer_cpu(const lpr_layer_desc_t *desc,
                            const uint32_t *weight_bsram,

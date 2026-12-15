@@ -41,9 +41,17 @@ void lpr_rgb565_to_gray(const uint16_t *src, uint8_t *dst, int w, int h)
 }
 
 /* Pure 16-bit halfword (lhu) DDR3 snapshot row reader — matches tested HSIZE=1 path */
+uint32_t lpr_hd_reads = 0u;
+
+uint8_t lpr_hd_gray_at(const volatile uint16_t *rgb565, int x, int y)
+{
+    return bt601_gray565(rgb565[1280 * y + x]);
+}
+
 static void fetch_hd_gray_span(const volatile uint16_t *row_base, int x0, int w, uint8_t *out_g)
 {
     const volatile uint16_t *p = row_base + x0;
+    lpr_hd_reads += (uint32_t)w;
     for (int i = 0; i < w; i++) {
         out_g[i] = bt601_gray565(p[i]);
     }
@@ -60,6 +68,7 @@ static inline uint8_t hd_gray565(uint16_t p)
 
 void lpr_hd_detector_input(const volatile uint16_t *rgb565, int8_t *dst, int center)
 {
+    lpr_hd_reads += center ? (160u * 128u * 2u) : (160u * 128u * 4u);
     if (center) {
         const volatile uint16_t *base = rgb565 + 180 * 1280 + 320;
         for (int y = 0; y < 128; ++y) {
@@ -594,18 +603,32 @@ void lpr_ctc_unpack_q4(const int8_t *logits_64x2x30, int16_t lg_q4[60][32])
     }
 }
 
-/* Pure Greedy CTC decoder on Q4 [60][32] logits:
- *   - 100% bit-for-bit identical to MacBook _ctc_decode_with_conf (Software/Demo/lpr_engine.py)
- *   - Supports 1-line & 2-line car/motorbike plates of any length (7, 8, 9, 10+ chars)
- *   - Zero destructive n_seg>8 pruning and zero forced DDLDDDDD template overwriting */
+static int32_t score_vn_tpl_slice(const int16_t lg_q4[60][32], const int *seg_t,
+                                  int off, int len, const char *tpl, int *out_c)
+{
+    int32_t s = 0;
+    for (int i = 0; i < len; i++) {
+        int pt = seg_t[off + i];
+        int lo = (tpl[i] == 'L') ? 10 : 0;
+        int hi = (tpl[i] == 'D') ? 10 : 31;
+        int bc = lo, bv = -32768;
+        for (int c = lo; c < hi; c++) {
+            if (i == 0 && c == 0) continue; /* VN province code first digit is 1..9 */
+            int v = lg_q4[pt][c];
+            if (v > bv) { bv = v; bc = c; }
+        }
+        out_c[i] = bc;
+        s += bv;
+    }
+    return s;
+}
+
+/* Noise-pruned + Vietnamese civil plate grammar CTC decoder on Q4 [60][32] logits */
 int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
                          char *out_str, int max_len, uint16_t *out_conf)
 {
-    (void)use_vn_prior;
-    int seg_c[24];
-    int seg_margin[24];
-    int n_seg = 0;
-    int prev  = -1;
+    int seg_t[20], seg_c[20], seg_len[20], seg_margin[20];
+    int n_seg = 0, prev = -1;
 
     for (int t = 0; t < 60; t++) {
         int bc = 0;
@@ -618,11 +641,15 @@ int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
         if (bc != LPR_CTC_BLANK && bc < LPR_ALPHABET_LEN) {
             int m = bv - blank_v;
             if (bc == prev && n_seg > 0) {
+                seg_len[n_seg - 1]++;
                 if (m > seg_margin[n_seg - 1]) {
                     seg_margin[n_seg - 1] = m;
+                    seg_t[n_seg - 1] = t;
                 }
-            } else if (n_seg < 24) {
+            } else if (n_seg < 20) {
+                seg_t[n_seg]      = t;
                 seg_c[n_seg]      = bc;
+                seg_len[n_seg]    = 1;
                 seg_margin[n_seg] = m;
                 n_seg++;
             }
@@ -630,19 +657,102 @@ int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
         prev = bc;
     }
 
+    /* Prune weak 1-column border/split noise spikes when > 8 segments */
+    while (use_vn_prior && n_seg > 8) {
+        int min_i = -1, min_m = 0x7FFFFFFF;
+        for (int i = 0; i < n_seg; i++) {
+            int eff_m = seg_margin[i] + (seg_len[i] - 1) * 96
+                      - ((i == 0 || i == n_seg - 1) ? 64 : 0);
+            if (eff_m < min_m) { min_m = eff_m; min_i = i; }
+        }
+        if (min_i >= 0 && min_m <= 192) {
+            for (int i = min_i; i < n_seg - 1; i++) {
+                seg_t[i]      = seg_t[i + 1];
+                seg_c[i]      = seg_c[i + 1];
+                seg_len[i]    = seg_len[i + 1];
+                seg_margin[i] = seg_margin[i + 1];
+            }
+            n_seg--;
+        } else {
+            break;
+        }
+    }
+
+    /* Strip 1-column left/right border screw spikes that shifted an 8-char DDLDDDDD plate to 9 */
+    if (use_vn_prior && n_seg == 9) {
+        int dummy[16];
+        int32_t s9a = score_vn_tpl_slice(lg_q4, seg_t, 0, 9, "DDLDDDDDD", dummy) + 64;
+        int32_t s9b = score_vn_tpl_slice(lg_q4, seg_t, 0, 9, "DDLLDDDDD", dummy);
+        int32_t s9  = (s9a > s9b) ? s9a : s9b;
+        if (seg_len[0] == 1 && seg_t[0] <= 6 && seg_c[3] >= 10 && seg_c[2] < 10) {
+            int32_t s8_drop0 = score_vn_tpl_slice(lg_q4, seg_t, 1, 8, "DDLDDDDD", dummy);
+            if (s8_drop0 + seg_margin[0] + 128 >= s9) {
+                for (int i = 0; i < 8; i++) {
+                    seg_t[i]      = seg_t[i + 1];
+                    seg_c[i]      = seg_c[i + 1];
+                    seg_len[i]    = seg_len[i + 1];
+                    seg_margin[i] = seg_margin[i + 1];
+                }
+                n_seg = 8;
+            }
+        } else if (seg_len[8] == 1 && seg_t[8] >= 53 && seg_c[2] >= 10 && seg_c[3] < 10) {
+            if (seg_margin[8] <= 480) {
+                n_seg = 8;
+            }
+        }
+    }
+
     if (n_seg > max_len - 1) n_seg = max_len - 1;
     int sum_m = 0;
     for (int i = 0; i < n_seg; i++) {
-        out_str[i] = LPR_ALPHABET[seg_c[i]];
         sum_m += (seg_margin[i] > 0) ? seg_margin[i] : 0;
     }
-    out_str[n_seg] = '\0';
-
     if (out_conf) {
         int avg_q4 = (n_seg > 0) ? (sum_m / n_seg) : 0;
         if (avg_q4 > 4095) avg_q4 = 4095;
         *out_conf = (uint16_t)avg_q4;
     }
+
+    if (!use_vn_prior || n_seg < 7 || n_seg > 9) {
+        for (int i = 0; i < n_seg; i++) out_str[i] = LPR_ALPHABET[seg_c[i]];
+        out_str[n_seg] = '\0';
+        return n_seg;
+    }
+
+    const char *tpls[2];
+    int n_tpl = (n_seg == 7) ? 1 : 2;
+    if (n_seg == 7) {
+        tpls[0] = "DDLDDDD";
+    } else if (n_seg == 8) {
+        tpls[0] = "DDLDDDDD";
+        tpls[1] = "DDLLDDDD";
+    } else {
+        tpls[0] = "DDLDDDDDD";
+        tpls[1] = "DDLLDDDDD";
+    }
+    int prior_q4_0 = (n_seg == 8) ? 96 : ((n_seg == 9) ? 64 : 0);
+    int32_t raw_sum = 0;
+    for (int i = 0; i < n_seg; i++) raw_sum += lg_q4[seg_t[i]][seg_c[i]];
+
+    int32_t best_sum = -0x3FFFFFFF;
+    int32_t best_raw_tpl = -0x3FFFFFFF;
+    int best_chars[16];
+    for (int tp = 0; tp < n_tpl; tp++) {
+        int tc[16];
+        int pbonus = (tp == 0) ? prior_q4_0 : 0;
+        int32_t s = score_vn_tpl_slice(lg_q4, seg_t, 0, n_seg, tpls[tp], tc);
+        if (s + pbonus > best_sum) {
+            best_sum     = s + pbonus;
+            best_raw_tpl = s;
+            for (int i = 0; i < n_seg; i++) best_chars[i] = tc[i];
+        }
+    }
+
+    int use_tpl = (best_raw_tpl + 384 >= raw_sum); /* within 24 INT8 units of unconstrained max */
+    for (int i = 0; i < n_seg; i++) {
+        out_str[i] = LPR_ALPHABET[use_tpl ? best_chars[i] : seg_c[i]];
+    }
+    out_str[n_seg] = '\0';
     return n_seg;
 }
 

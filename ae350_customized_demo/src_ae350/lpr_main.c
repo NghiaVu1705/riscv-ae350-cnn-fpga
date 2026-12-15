@@ -32,13 +32,16 @@ void *memcpy(void *dst, const void *src, size_t n)
 #define CMD_CRC_MEM         0x06u
 #define CMD_RUN_CNN_RAW     0x07u
 #define CMD_RUN_LPR_CPU     0x08u
+#define CMD_SNAP_RUN        0x09u  /* pin HD frame, detect + OCR, return boxes + OCR tensor */
+#define CMD_SNAP_ROI        0x0Au  /* stream BT.601 gray of a rectangle of the pinned frame */
+#define CMD_SNAP_RELEASE    0x0Bu  /* unpin, resume live mode */
 
 #define DET_DESC_BASE       0
 #define DET_N_LAYERS        6
 #define OCR_DESC_BASE       6
 #define OCR_N_LAYERS        7
 
-#define STAB_WIN            13
+#define STAB_WIN            15
 
 typedef struct {
     uint8_t  active;
@@ -62,6 +65,13 @@ static uint32_t      g_last_hd_seq    = 256u;
 static uint32_t      g_use_stabilizer = 1u;
 static uint32_t      g_force_bsram    = 0u;
 static uint32_t      g_dump_crop_once = 0u;
+static uint32_t      g_capture_hold   = 0u;   /* 1 = PC capture session owns the pinned snapshot */
+static uint32_t      g_cyc_per_frame  = 0u;   /* calibrated mcycles per 30 fps camera frame */
+static uint32_t      g_period_frames  = 0u;   /* camera frames between two inferences */
+static uint32_t      g_prev_inf_cyc   = 0u;
+static uint32_t      g_prev_inf_fcnt  = 0u;
+static uint32_t      g_prev_inf_valid = 0u;
+static uint32_t      g_last_total_ms  = 0u;
 static lpr_tracker_t g_trk;
 static char          g_last_logged_raw[16];
 static uint32_t      g_same_log_skip  = 0u;
@@ -196,19 +206,10 @@ static int str_eq_n(const char *a, const char *b, int n)
     return a[n] == '\0' && b[n] == '\0';
 }
 
-static int str_eq_exact(const char *a, int la, const char *b, int lb)
-{
-    if (la != lb) return 0;
-    for (int i = 0; i < la; i++) {
-        if (a[i] != b[i]) return 0;
-    }
-    return 1;
-}
-
-/* MacBook PlateStabilizer Whole-String Sliding-Window Majority Voter (13 frames ~ 0.43s):
- *   - Votes on COMPLETE whole strings (never splices unaligned indices into Frankenstein numbers!)
- *   - Finite 13-frame ring buffer guarantees initial entry motion-blur frames age out in <0.4s
- *   - +2-vote hysteresis keeps display steady on 50/50 single-digit noise without trapping blur */
+/* Sliding-window plate stabilizer (15 frames):
+ *   - dominant length first, then per-character majority over SAME-LENGTH reads only
+ *   - finite window: blurred entry frames age out, nothing is frozen forever
+ *   - per-character +2-vote hysteresis keeps the display steady on single-digit noise */
 static int stabilizer_vote_update(const char *raw_str, int raw_len,
                                   uint16_t det_score, uint16_t ocr_conf_q4,
                                   char *out_str)
@@ -232,73 +233,83 @@ static int stabilizer_vote_update(const char *raw_str, int raw_len,
     g_trk.ring_head = (uint8_t)((h + 1u) % STAB_WIN);
     if (g_trk.ring_fill < STAB_WIN) g_trk.ring_fill++;
 
-    int      best_idx = -1;
-    int      best_cnt = 0;
-    uint32_t best_w   = 0u;
-    int      lock_cnt = 0;
-
+    /* 1. Dominant plate length in the window (with hysteresis toward the locked length) */
+    int      len_cnt[13];
+    uint32_t len_w[13];
+    for (int l = 0; l < 13; l++) { len_cnt[l] = 0; len_w[l] = 0u; }
     int n_fill = (int)g_trk.ring_fill;
     for (int i = 0; i < n_fill; i++) {
         int li = (int)g_trk.ring_len[i];
         if (li == 0) continue;
+        len_cnt[li]++;
+        len_w[li] += g_trk.ring_w[i];
+    }
+    int L = 0;
+    for (int l = 5; l <= 12; l++) {
+        if (len_cnt[l] > len_cnt[L] || (len_cnt[l] == len_cnt[L] && len_cnt[l] > 0 && len_w[l] > len_w[L])) L = l;
+    }
+    int LK = (int)g_trk.locked_len;
+    if (LK > 0 && L != LK && len_cnt[LK] > 0 && len_cnt[LK] + 2 > len_cnt[L]) L = LK;
 
-        if (g_trk.locked_len > 0u &&
-            str_eq_exact(g_trk.ring_txt[i], li, g_trk.locked_raw, (int)g_trk.locked_len)) {
-            lock_cnt++;
-        }
-
-        int dup = 0;
-        for (int p = 0; p < i; p++) {
-            if (str_eq_exact(g_trk.ring_txt[i], li, g_trk.ring_txt[p], (int)g_trk.ring_len[p])) {
-                dup = 1;
-                break;
-            }
-        }
-        if (dup) continue;
-
-        int      cnt  = 0;
-        uint32_t wsum = 0u;
-        for (int j = i; j < n_fill; j++) {
-            if (str_eq_exact(g_trk.ring_txt[i], li, g_trk.ring_txt[j], (int)g_trk.ring_len[j])) {
-                cnt++;
-                wsum += g_trk.ring_w[j];
-            }
-        }
-        if (cnt > best_cnt || (cnt == best_cnt && wsum > best_w)) {
-            best_cnt = cnt;
-            best_w   = wsum;
-            best_idx = i;
-        }
+    if (L == 0) {
+        int out_len = (int)g_trk.locked_len;
+        for (int k = 0; k < out_len; k++) out_str[k] = g_trk.locked_raw[k];
+        out_str[out_len] = '\0';
+        return out_len;
     }
 
-    if (g_trk.locked_len == 0u) {
-        if (best_idx >= 0 && best_cnt >= 2) {
-            int bl = (int)g_trk.ring_len[best_idx];
-            for (int k = 0; k <= bl; k++) g_trk.locked_raw[k] = g_trk.ring_txt[best_idx][k];
-            g_trk.locked_len = (uint8_t)bl;
-        } else if (usable) {
-            for (int k = 0; k <= raw_len; k++) out_str[k] = raw_str[k];
-            return raw_len;
-        } else {
+    /* 2. Per-position weighted majority over SAME-LENGTH strings only (never mixes 7- and 8-char reads) */
+    char consensus[16];
+    int  cons_cnt[16];
+    int  lock_cnt[16];
+    for (int p = 0; p < L; p++) {
+        char     best_c = '?';
+        int      best_n = 0;
+        uint32_t best_wt = 0u;
+        for (int i = 0; i < n_fill; i++) {
+            if ((int)g_trk.ring_len[i] != L) continue;
+            char c = g_trk.ring_txt[i][p];
+            int dup = 0;
+            for (int j = 0; j < i; j++) {
+                if ((int)g_trk.ring_len[j] == L && g_trk.ring_txt[j][p] == c) { dup = 1; break; }
+            }
+            if (dup) continue;
+            int n = 0;
+            uint32_t wt = 0u;
+            for (int j = i; j < n_fill; j++) {
+                if ((int)g_trk.ring_len[j] == L && g_trk.ring_txt[j][p] == c) { n++; wt += g_trk.ring_w[j]; }
+            }
+            if (n > best_n || (n == best_n && wt > best_wt)) { best_n = n; best_wt = wt; best_c = c; }
+        }
+        consensus[p] = best_c;
+        cons_cnt[p]  = best_n;
+        lock_cnt[p]  = 0;
+        if (LK == L) {
+            for (int i = 0; i < n_fill; i++) {
+                if ((int)g_trk.ring_len[i] == L && g_trk.ring_txt[i][p] == g_trk.locked_raw[p]) lock_cnt[p]++;
+            }
+        }
+    }
+    consensus[L] = '\0';
+
+    /* 3. Lock / per-character hysteresis update */
+    if (LK == 0 || LK != L) {
+        if (len_cnt[L] >= 2) {
+            for (int k = 0; k <= L; k++) g_trk.locked_raw[k] = consensus[k];
+            g_trk.locked_len = (uint8_t)L;
+        } else if (LK == 0) {
+            if (usable) {
+                for (int k = 0; k <= raw_len; k++) out_str[k] = raw_str[k];
+                return raw_len;
+            }
             out_str[0] = '\0';
             return 0;
         }
-    } else if (best_idx >= 0) {
-        int bl = (int)g_trk.ring_len[best_idx];
-        if (!str_eq_exact(g_trk.ring_txt[best_idx], bl, g_trk.locked_raw, (int)g_trk.locked_len)) {
-            if (lock_cnt == 0) {
-                if (best_cnt >= 2) {
-                    for (int k = 0; k <= bl; k++) g_trk.locked_raw[k] = g_trk.ring_txt[best_idx][k];
-                    g_trk.locked_len = (uint8_t)bl;
-                } else if (usable) {
-                    g_trk.locked_len    = 0u;
-                    g_trk.locked_raw[0] = '\0';
-                    for (int k = 0; k <= raw_len; k++) out_str[k] = raw_str[k];
-                    return raw_len;
-                }
-            } else if (best_cnt >= 2 && best_cnt >= lock_cnt + 2) {
-                for (int k = 0; k <= bl; k++) g_trk.locked_raw[k] = g_trk.ring_txt[best_idx][k];
-                g_trk.locked_len = (uint8_t)bl;
+    } else {
+        for (int p = 0; p < L; p++) {
+            if (consensus[p] != g_trk.locked_raw[p] &&
+                (lock_cnt[p] == 0 || cons_cnt[p] >= lock_cnt[p] + 2)) {
+                g_trk.locked_raw[p] = consensus[p];
             }
         }
     }
@@ -590,13 +601,108 @@ static void uart_log_cam_dets(uint32_t fcnt, const lpr_det_t *dets, int n_det,
         uart_putc(',');     uart_put_u32((uint32_t)hy1);
         uart_puts(") sc="); uart_put_u32(dets[i].score);
     }
-    uart_puts(" | det="); uart_put_u32(det_cyc / 50000u);
-    uart_puts("ms ocr="); uart_put_u32(ocr_cyc / 50000u);
-    uart_puts("ms\r\n");
+    uart_puts(" | cnn="); uart_put_u32((det_cyc + ocr_cyc) / 50000u);
+    uart_puts("ms total="); uart_put_u32(g_last_total_ms);
+    uart_puts("ms T="); uart_put_u32(g_period_frames);
+    uart_puts("f rd="); uart_put_u32(lpr_hd_reads / 1000u);
+    uart_puts("k\r\n");
+}
+
+/* Native-HD plate detection: 640x360 center view, then full 1280x720 view when the plate is
+ * missing, near the center-crop border or large. Shared by live mode and the PC capture tool. */
+static int detect_native_hd(const volatile uint16_t *frame, int8_t *ping, int8_t *pong,
+                            const lpr_layer_desc_t *descs, const uint32_t *weights, int use_cpu,
+                            lpr_det_t *dets, int16_t *hx0, int16_t *hy0, int16_t *hx1, int16_t *hy1,
+                            int *used_center, uint32_t *pre_cyc, uint32_t *det_cyc, uint32_t *decode_cyc)
+{
+    uint32_t t0 = ae350_rdcycle();
+    lpr_hd_detector_input(frame, ping, 1);
+    uint32_t t1 = ae350_rdcycle();
+    *pre_cyc += t1 - t0;
+    if (use_cpu) {
+        lpr_cnn_run_model_cpu(descs, weights, DET_DESC_BASE, DET_N_LAYERS, ping, pong);
+        *det_cyc += ae350_rdcycle() - t1;
+    } else {
+        *det_cyc += cnn_fpga_run(DET_DESC_BASE, DET_N_LAYERS);
+    }
+    uint32_t t2 = ae350_rdcycle();
+    int n_det = lpr_decode_plate_hd(ping, 1, hx0, hy0, hx1, hy1, dets, LPR_MAX_DETS);
+    *decode_cyc += ae350_rdcycle() - t2;
+    *used_center = (n_det > 0) ? 1 : 0;
+
+    int need_wide = (n_det == 0) ||
+                    hx0[0] <= 368 || hx1[0] >= 912 ||
+                    hy0[0] <= 204 || hy1[0] >= 516 ||
+                    (hx1[0] - hx0[0]) >= 260 ||
+                    (hy1[0] - hy0[0]) >= 135;
+    if (!need_wide) return n_det;
+
+    lpr_det_t w_dets[LPR_MAX_DETS];
+    int16_t wx0[LPR_MAX_DETS], wy0[LPR_MAX_DETS], wx1[LPR_MAX_DETS], wy1[LPR_MAX_DETS];
+    uint32_t tw0 = ae350_rdcycle();
+    lpr_hd_detector_input(frame, ping, 0);
+    uint32_t tw1 = ae350_rdcycle();
+    *pre_cyc += tw1 - tw0;
+    if (use_cpu) {
+        lpr_cnn_run_model_cpu(descs, weights, DET_DESC_BASE, DET_N_LAYERS, ping, pong);
+        *det_cyc += ae350_rdcycle() - tw1;
+    } else {
+        *det_cyc += cnn_fpga_run(DET_DESC_BASE, DET_N_LAYERS);
+    }
+    uint32_t tw2 = ae350_rdcycle();
+    int nw = lpr_decode_plate_hd(ping, 0, wx0, wy0, wx1, wy1, w_dets, LPR_MAX_DETS);
+    *decode_cyc += ae350_rdcycle() - tw2;
+
+    if (n_det == 0) {
+        for (int k = 0; k < nw; k++) {
+            dets[k] = w_dets[k];
+            hx0[k] = wx0[k]; hy0[k] = wy0[k];
+            hx1[k] = wx1[k]; hy1[k] = wy1[k];
+        }
+        *used_center = 0;
+        return nw;
+    }
+    int cw = hx1[0] - hx0[0];
+    int ch = hy1[0] - hy0[0];
+    for (int k = 0; k < nw; k++) {
+        if (hd_cover_pct(hx0[0], hy0[0], hx1[0], hy1[0], wx0[k], wy0[k], wx1[k], wy1[k]) >= 55) {
+            int ww = wx1[k] - wx0[k];
+            int wh = wy1[k] - wy0[k];
+            if (ww > cw + 18 || wh > ch + 14) {
+                dets[0] = w_dets[k];
+                hx0[0] = wx0[k]; hy0[0] = wy0[k];
+                hx1[0] = wx1[k]; hy1[0] = wy1[k];
+                *used_center = 0;
+                return 1;
+            }
+        }
+    }
+    return n_det;
+}
+
+static uint32_t cycles_to_ms(uint32_t cyc)
+{
+    if (g_cyc_per_frame == 0u) return 0u;
+    /* 1 camera frame = 33.33 ms at 30 fps */
+    return (uint32_t)(((uint64_t)cyc * 100u) / ((uint64_t)g_cyc_per_frame * 3u));
 }
 
 static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint32_t cam_fcnt, int native_hd)
 {
+    uint32_t t_entry = ae350_rdcycle();
+    lpr_hd_reads = 0u;
+    if (!send_uart && native_hd) {
+        /* Calibrate core clock against the 30 fps camera frame counter (no clock assumptions) */
+        uint32_t df = (cam_fcnt - g_prev_inf_fcnt) & 0xFFu;
+        if (g_prev_inf_valid && df > 0u && df < 64u) {
+            uint32_t cpf = (t_entry - g_prev_inf_cyc) / df;
+            g_cyc_per_frame = (g_cyc_per_frame == 0u) ? cpf : ((g_cyc_per_frame * 7u + cpf) >> 3);
+            g_period_frames = df;
+        }
+        g_prev_inf_cyc   = t_entry;
+        g_prev_inf_fcnt  = cam_fcnt;
+        g_prev_inf_valid = 1u;
+    }
     const uint8_t *img = (const uint8_t *)DDR_IMG_320x240_ADDR;
     uint8_t *resp      = (uint8_t *)DDR_RESP_BUF_ADDR;
     int8_t *ping       = (int8_t *)(use_cpu ? DDR_CPU_PING_ADDR : CNN_PING_RAM_BASE);
@@ -635,78 +741,9 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
             hy1[k] = (int16_t)(dets[k].y1 * 3);
         }
     } else {
-        /* Pass 1: High-detail 640x360 center view (2x spatial zoom for distant/medium plates) */
-        uint32_t t0 = ae350_rdcycle();
-        lpr_hd_detector_input(frame, ping, 1);
-        uint32_t t1 = ae350_rdcycle();
-        pre_cyc += t1 - t0;
-        if (use_cpu) {
-            lpr_cnn_run_model_cpu(descs, weights, DET_DESC_BASE, DET_N_LAYERS, ping, pong);
-            det_cyc += ae350_rdcycle() - t1;
-        } else {
-            det_cyc += cnn_fpga_run(DET_DESC_BASE, DET_N_LAYERS);
-        }
-        uint32_t t2 = ae350_rdcycle();
-        n_det = lpr_decode_plate_hd(ping, 1, hx0, hy0, hx1, hy1, dets, LPR_MAX_DETS);
-        decode_cyc += ae350_rdcycle() - t2;
-        used_center = (n_det > 0) ? 1 : 0;
-
-        /* Pass 2: Full 1280x720 4-point anti-aliased wide view (exact MacBook field-of-view!)
-         * Runs whenever:
-         *   (a) center found no plate (off-center plate outside 320..960 x 180..540), OR
-         *   (b) center's plate approaches ANY of the 4 center-crop borders (within 48 px)
-         *       or is a large close-up car/motorbike plate (w >= 260 or h >= 135).
-         * Replaces center ONLY when wide CONTAINS >=55% of center's box and unclips it! */
-        int need_wide = (n_det == 0) ||
-                        hx0[0] <= 368 || hx1[0] >= 912 ||
-                        hy0[0] <= 204 || hy1[0] >= 516 ||
-                        (hx1[0] - hx0[0]) >= 260 ||
-                        (hy1[0] - hy0[0]) >= 135;
-        if (need_wide) {
-            lpr_det_t w_dets[LPR_MAX_DETS];
-            int16_t wx0[LPR_MAX_DETS], wy0[LPR_MAX_DETS], wx1[LPR_MAX_DETS], wy1[LPR_MAX_DETS];
-            uint32_t tw0 = ae350_rdcycle();
-            lpr_hd_detector_input(frame, ping, 0);
-            uint32_t tw1 = ae350_rdcycle();
-            pre_cyc += tw1 - tw0;
-            if (use_cpu) {
-                lpr_cnn_run_model_cpu(descs, weights, DET_DESC_BASE, DET_N_LAYERS, ping, pong);
-                det_cyc += ae350_rdcycle() - tw1;
-            } else {
-                det_cyc += cnn_fpga_run(DET_DESC_BASE, DET_N_LAYERS);
-            }
-            uint32_t tw2 = ae350_rdcycle();
-            int nw = lpr_decode_plate_hd(ping, 0, wx0, wy0, wx1, wy1, w_dets, LPR_MAX_DETS);
-            decode_cyc += ae350_rdcycle() - tw2;
-
-            if (n_det == 0) {
-                for (int k = 0; k < nw; k++) {
-                    dets[k] = w_dets[k];
-                    hx0[k] = wx0[k]; hy0[k] = wy0[k];
-                    hx1[k] = wx1[k]; hy1[k] = wy1[k];
-                }
-                n_det = nw;
-                used_center = 0;
-            } else if (nw > 0) {
-                int cw = hx1[0] - hx0[0];
-                int ch = hy1[0] - hy0[0];
-                for (int k = 0; k < nw; k++) {
-                    if (hd_cover_pct(hx0[0], hy0[0], hx1[0], hy1[0],
-                                     wx0[k], wy0[k], wx1[k], wy1[k]) >= 55) {
-                        int ww = wx1[k] - wx0[k];
-                        int wh = wy1[k] - wy0[k];
-                        if (ww > cw + 18 || wh > ch + 14) {
-                            dets[0] = w_dets[k];
-                            hx0[0] = wx0[k]; hy0[0] = wy0[k];
-                            hx1[0] = wx1[k]; hy1[0] = wy1[k];
-                            n_det = 1;
-                            used_center = 0;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
+        n_det = detect_native_hd(frame, ping, pong, descs, weights, use_cpu, dets,
+                                 hx0, hy0, hx1, hy1, &used_center,
+                                 &pre_cyc, &det_cyc, &decode_cyc);
     }
 
     /* Stage A: Target-Locked Spatial Association + Short Dropout Hold */
@@ -905,6 +942,7 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
     hdr[3] = ocr_cyc_sum;
     hdr[4] = decode_cyc + (t4 - t3);
 
+    g_last_total_ms = cycles_to_ms(ae350_rdcycle() - t_entry);
     osd_push_dets(dets, n_out, det_cyc, ocr_cyc_sum, !send_uart);
     led_set(LED0_BIT | LED3_BIT);
     if (send_uart) {
@@ -917,6 +955,133 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
         uart_log_cam_dets(cam_fcnt, dets, n_out, raw0_log, used_center,
                           lx0, ly0, lx1, ly1, det_cyc, ocr_cyc_sum);
     }
+}
+
+/* ---------------------------------------------------------------------------
+ * PC capture session (Compilation_Tools/board_capture.py): returns the exact
+ * pixels and OCR tensor the board sees so the PC can tell RTL / firmware /
+ * camera faults apart.
+ * ------------------------------------------------------------------------ */
+static void proto_stream_begin(uint8_t cmd, uint32_t len, uint16_t *crc)
+{
+    uint16_t c = 0xFFFFu;
+    c = lpr_crc16_update(c, cmd);
+    for (int k = 0; k < 4; k++) c = lpr_crc16_update(c, (uint8_t)((len >> (8 * k)) & 0xFFu));
+    uart_putc(0xAAu);
+    uart_putc(0x55u);
+    uart_putc(cmd);
+    for (int k = 0; k < 4; k++) uart_putc((uint8_t)((len >> (8 * k)) & 0xFFu));
+    *crc = c;
+}
+
+static void proto_stream_byte(uint8_t b, uint16_t *crc)
+{
+    uart_putc(b);
+    *crc = lpr_crc16_update(*crc, b);
+}
+
+static void proto_stream_end(uint16_t crc)
+{
+    uart_putc((uint8_t)(crc & 0xFFu));
+    uart_putc((uint8_t)((crc >> 8) & 0xFFu));
+}
+
+static void capture_snap_run(void)
+{
+    uint8_t  *resp = (uint8_t *)DDR_RESP_BUF_ADDR;
+    uint32_t *rw   = (uint32_t *)DDR_RESP_BUF_ADDR;
+    int8_t   *ping = (int8_t *)CNN_PING_RAM_BASE;
+    int8_t   *pong = (int8_t *)CNN_PONG_RAM_BASE;
+    int8_t   *tensor = (int8_t *)DDR_WORK_BOXES_ADDR;
+    const lpr_layer_desc_t *descs = (const lpr_layer_desc_t *)CNN_DESC_RAM_BASE;
+    const uint32_t *weights       = (const uint32_t *)CNN_WEIGHT_RAM_BASE;
+    const volatile uint16_t *frame = (const volatile uint16_t *)VID_HD_FRAME_BASE;
+
+    g_capture_hold = 1u;
+    reg_write(VID_REG_SNAPSHOT, 0u);
+    int pinned = 0;
+    uint32_t fc0 = (reg_read(VID_REG_STATUS) >> 8) & 0xFFu;
+    for (uint32_t tries = 0; tries < 2000000u && !pinned; tries++) {
+        /* wait for a fresh camera frame so the snapshot is current */
+        if (((reg_read(VID_REG_STATUS) >> 8) & 0xFFu) != fc0 || tries > 1000000u) {
+            pinned = acquire_hd_frame();
+        }
+    }
+
+    lpr_det_t dets[LPR_MAX_DETS];
+    int16_t hx0[LPR_MAX_DETS], hy0[LPR_MAX_DETS], hx1[LPR_MAX_DETS], hy1[LPR_MAX_DETS];
+    int used_center = 0, n_det = 0;
+    uint32_t pre_cyc = 0, det_cyc = 0, decode_cyc = 0;
+    lpr_hd_reads = 0u;
+    uint32_t t0 = ae350_rdcycle();
+    if (pinned && g_weights_ready) {
+        n_det = detect_native_hd(frame, ping, pong, descs, weights, 0, dets, hx0, hy0, hx1, hy1,
+                                 &used_center, &pre_cyc, &det_cyc, &decode_cyc);
+    }
+    uint32_t t1 = ae350_rdcycle();
+    if (n_det > 4) n_det = 4;
+
+    uint32_t pos = 20u;
+    for (int i = 0; i < n_det; i++) {
+        lpr_hd_crop_160x48_px(frame, hx0[i], hy0[i], hx1[i], hy1[i], ping);
+        if (i == 0) {
+            for (int p = 0; p < 48 * 160; p++) tensor[p] = ping[p];
+        }
+        (void)cnn_fpga_run(OCR_DESC_BASE, OCR_N_LAYERS);
+        char txt[16];
+        uint16_t conf = 0u;
+        int tl = lpr_ctc_decode_vn(pong, txt, 16, &conf);
+        uint16_t *h = (uint16_t *)(resp + pos);
+        h[0] = (uint16_t)hx0[i]; h[1] = (uint16_t)hy0[i];
+        h[2] = (uint16_t)hx1[i]; h[3] = (uint16_t)hy1[i];
+        h[4] = dets[i].score;    h[5] = conf;
+        h[6] = (uint16_t)tl;     h[7] = (uint16_t)used_center;
+        for (int k = 0; k < 16; k++) resp[pos + 16u + (uint32_t)k] = (k <= tl) ? (uint8_t)txt[k] : 0u;
+        pos += 32u;
+    }
+    uint32_t t2 = ae350_rdcycle();
+    if (n_det > 0) {
+        for (int p = 0; p < 48 * 160; p++) resp[pos + (uint32_t)p] = (uint8_t)tensor[p] ^ 0x80u;
+        pos += 48u * 160u;
+    }
+    rw[0] = (uint32_t)n_det;
+    rw[1] = pinned ? ((reg_read(VID_REG_SNAPSHOT) >> 8) & 0xFFu) : 0xFFFFFFFFu;
+    rw[2] = cycles_to_ms(t1 - t0);
+    rw[3] = cycles_to_ms(t2 - t1);
+    rw[4] = lpr_hd_reads;
+    proto_send(CMD_SNAP_RUN, resp, pos);
+}
+
+static void capture_snap_roi(const uint8_t *rx)
+{
+    const volatile uint16_t *frame = (const volatile uint16_t *)VID_HD_FRAME_BASE;
+    int x0 = rx[0] | (rx[1] << 8), y0 = rx[2] | (rx[3] << 8);
+    int w  = rx[4] | (rx[5] << 8), h  = rx[6] | (rx[7] << 8);
+    int st = rx[8] | (rx[9] << 8);
+    if (st < 1) st = 1;
+    if (x0 > 1279) x0 = 1279;
+    if (y0 > 719)  y0 = 719;
+    if (x0 + w > 1280) w = 1280 - x0;
+    if (y0 + h > 720)  h = 720 - y0;
+    int ow = (w + st - 1) / st, oh = (h + st - 1) / st;
+    int pinned = (reg_read(VID_REG_SNAPSHOT) & 1u) != 0u;
+    uint16_t crc;
+    proto_stream_begin(CMD_SNAP_ROI, (uint32_t)(ow * oh), &crc);
+    for (int yy = 0; yy < oh; yy++) {
+        for (int xx = 0; xx < ow; xx++) {
+            uint8_t g = pinned ? lpr_hd_gray_at(frame, x0 + xx * st, y0 + yy * st) : 0u;
+            proto_stream_byte(g, &crc);
+        }
+    }
+    proto_stream_end(crc);
+}
+
+static void capture_release(void)
+{
+    reg_write(VID_REG_SNAPSHOT, 0u);
+    g_capture_hold = 0u;
+    g_last_hd_seq  = 256u;
+    tracker_reset();
 }
 
 static void handle_command(uint8_t cmd, uint32_t len)
@@ -1000,6 +1165,20 @@ static void handle_command(uint8_t cmd, uint32_t len)
             run_lpr_pipeline(1, CMD_RUN_LPR_CPU, 1, 0u, 0);
             break;
 
+        case CMD_SNAP_RUN:
+            capture_snap_run();
+            break;
+
+        case CMD_SNAP_ROI:
+            capture_snap_roi(rx);
+            break;
+
+        case CMD_SNAP_RELEASE:
+            capture_release();
+            rw[0] = 0u;
+            proto_send(CMD_SNAP_RELEASE, resp, 4u);
+            break;
+
         default:
             rw[0] = 0xEEEE0002u;
             proto_send(0xFFu, resp, 4u);
@@ -1026,6 +1205,11 @@ int main(void)
             uint8_t b0 = (uint8_t)(reg_read(UART_RBR_THR) & 0xFFu);
             if (b0 == 's' || b0 == 'S' || b0 == '?') {
                 uart_log_status();
+                continue;
+            }
+            if (b0 == 'x' || b0 == 'X') {
+                capture_release();
+                uart_puts("[LPR-AE350] Capture hold released, live mode resumed.\r\n");
                 continue;
             }
             if (b0 == 'p' || b0 == 'P') {
@@ -1090,7 +1274,7 @@ int main(void)
             continue;
         }
 
-        if (g_weights_ready != 0u) {
+        if (g_weights_ready != 0u && !g_capture_hold) {
             uint32_t vst = reg_read(VID_REG_STATUS);
             if (((vst >> 16) == 0xCA56u) && ((vst & 0x08u) != 0u)) {
                 uint32_t fc = (vst >> 8) & 0xFFu;
