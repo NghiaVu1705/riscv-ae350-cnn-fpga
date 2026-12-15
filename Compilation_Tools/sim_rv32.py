@@ -482,6 +482,8 @@ class AE350Simulator:
                 if f7 == 0x01:  # RV32M
                     if f3 == 0: regs[rd] = u32(s32(a) * s32(b))
                     elif f3 == 1: regs[rd] = u32((s32(a) * s32(b)) >> 32)
+                    elif f3 == 2: regs[rd] = u32((s32(a) * b) >> 32)        # mulhsu
+                    elif f3 == 3: regs[rd] = u32((a * b) >> 32)             # mulhu (64-bit math in gcc)
                     elif f3 == 4:  # div
                         sa, sb = s32(a), s32(b)
                         if sb == 0: regs[rd] = 0xFFFFFFFF

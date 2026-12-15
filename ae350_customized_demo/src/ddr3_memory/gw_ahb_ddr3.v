@@ -520,12 +520,15 @@ module gw_ahb_ddr3
 
     wire snapshot_read = vfb_snapshot_valid && (!req_write_h) &&
                          (req_addr_h[31:21] == 11'h007);
-    wire [28:0] ahb_calc_addr = req_write_h
-                              ? {4'b0000, req_addr_h[25:4], 3'b000}
-                              : (snapshot_read
-                                 ? {8'h20, vfb_snapshot_bank, req_addr_h[20:5], 3'b000}
-                                 : {4'b0000, req_addr_h[25:3], 2'b00});
-    wire [1:0]  ahb_calc_qtr  = snapshot_read ? req_addr_h[4:3] : 2'd0;
+    // Normal CPU accesses: every aligned 16-byte CPU block lives in the LOW half (bytes 0..15)
+    // of one 32-byte DQ32 BL8 burst (column unit = 4 B, burst base = addr[25:4] * 8 columns).
+    // Reads must address the SAME burst as writes and pick the 64-bit half with addr[3].
+    // (The previous {addr[25:3],2'b00} read address was inherited from the DQ16/128-bit bridge
+    //  and returned unwritten columns for every word with addr[3]=1.)
+    wire [28:0] ahb_calc_addr = snapshot_read
+                              ? {8'h20, vfb_snapshot_bank, req_addr_h[20:5], 3'b000}
+                              : {4'b0000, req_addr_h[25:4], 3'b000};
+    wire [1:0]  ahb_calc_qtr  = snapshot_read ? req_addr_h[4:3] : {1'b0, req_addr_h[3]};
 
     // Local ddr_clk payload capture FFs (latched while ahb_req_w=1 before entering
     // LPDDR_AHB so u_DDR3_Memory_Interface_Top sees 100% STA-timed ddr_clk FFs!)

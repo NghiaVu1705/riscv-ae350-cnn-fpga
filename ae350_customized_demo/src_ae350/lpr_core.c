@@ -2,6 +2,10 @@
 #include "lpr_core.h"
 #include "lpr_luts.h"
 
+/* Every grid cell above threshold is a candidate (10x8 grid), sorted by score before NMS,
+ * exactly like the MacBook decoder (was: first 16 cells in raster order). */
+#define LPR_MAX_CAND 80
+
 uint16_t lpr_crc16_update(uint16_t crc, uint8_t b)
 {
     crc ^= (uint16_t)b << 8;
@@ -57,15 +61,6 @@ static void fetch_hd_gray_span(const volatile uint16_t *row_base, int x0, int w,
     }
 }
 
-static inline uint8_t hd_gray565(uint16_t p)
-{
-    unsigned r = p >> 11, g = (p >> 5) & 63u, b = p & 31u;
-    r = (r << 3) | (r >> 2);
-    g = (g << 2) | (g >> 4);
-    b = (b << 3) | (b >> 2);
-    return (uint8_t)((r + 2u * g + b) >> 2);
-}
-
 void lpr_hd_detector_input(const volatile uint16_t *rgb565, int8_t *dst, int center)
 {
     lpr_hd_reads += center ? (160u * 128u * 2u) : (160u * 128u * 4u);
@@ -75,8 +70,8 @@ void lpr_hd_detector_input(const volatile uint16_t *rgb565, int8_t *dst, int cen
             int sy = 3 * ((y * 240) / 128);
             const volatile uint16_t *row = base + 1280 * (sy / 2);
             for (int x = 0; x < 160; ++x) {
-                unsigned a = hd_gray565(row[4 * x]);
-                unsigned b = hd_gray565(row[4 * x + 2]);
+                unsigned a = bt601_gray565(row[4 * x]);
+                unsigned b = bt601_gray565(row[4 * x + 2]);
                 *dst++ = (int8_t)(((a + b) >> 1) ^ 0x80u);
             }
         }
@@ -193,8 +188,8 @@ static void rescue_extreme_exposure_160x48(uint8_t gbuf[48 * 160], int8_t *dst)
 
     /* Leave normal exposures 100% untouched (bit-exact with MacBook OpenCV);
      * ONLY stretch when phone glare (p_lo > 110) or deep shadow (p_hi < 130)
-     * shifts the entire plate to one side of INT8 zero (128). */
-    if (span >= 18 && (p_lo > 110 || p_hi < 130 || span < 75)) {
+     * shifts the plate completely to one side of INT8 zero (128). */
+    if (span >= 18 && (p_lo > 110 || p_hi < 130)) {
         for (int i = 0; i < 48 * 160; ++i) {
             int v = 32 + ((int)gbuf[i] - p_lo) * 196 / span;
             if (v < 0)   v = 0;
@@ -400,15 +395,15 @@ static int box_iou_pct(const lpr_det_t *a, const lpr_det_t *b)
 
 int lpr_decode_plate_nms(const int8_t *logits_5x8x10, lpr_det_t *out_dets, int max_dets)
 {
-    lpr_det_t cand[16];
-    uint8_t alive[16];
+    lpr_det_t cand[LPR_MAX_CAND];
+    uint8_t alive[LPR_MAX_CAND];
     int n_cand = 0;
 
     for (int gy = 0; gy < 8; gy++) {
         for (int gx = 0; gx < 10; gx++) {
             int cell = gy * 10 + gx;
             int8_t q0 = logits_5x8x10[cell];
-            if (q0 >= LPR_DET_LOGIT_THR && n_cand < 16) {
+            if (q0 >= LPR_DET_LOGIT_THR && n_cand < LPR_MAX_CAND) {
                 int8_t q1 = logits_5x8x10[80  + cell];
                 int8_t q2 = logits_5x8x10[160 + cell];
                 int8_t q3 = logits_5x8x10[240 + cell];
@@ -484,7 +479,7 @@ int lpr_decode_plate_hd(const int8_t *logits_5x8x10, int center,
                         lpr_det_t *out_dets, int max_dets)
 {
     lpr_det_t cand[16];
-    int16_t cx0[16], cy0[16], cx1[16], cy1[16];
+    int16_t cx0[LPR_MAX_CAND], cy0[LPR_MAX_CAND], cx1[LPR_MAX_CAND], cy1[LPR_MAX_CAND];
     uint8_t alive[16];
     int n_cand = 0;
     int ox = center ? 320 : 0;
@@ -496,7 +491,7 @@ int lpr_decode_plate_hd(const int8_t *logits_5x8x10, int center,
         for (int gx = 0; gx < 10; gx++) {
             int cell = gy * 10 + gx;
             int8_t q0 = logits_5x8x10[cell];
-            if (q0 >= LPR_DET_LOGIT_THR && n_cand < 16) {
+            if (q0 >= LPR_DET_LOGIT_THR && n_cand < LPR_MAX_CAND) {
                 int score = LPR_SIG_LUT[q0 + 128];
                 int sx    = LPR_SIG_LUT[logits_5x8x10[80  + cell] + 128];
                 int sy    = LPR_SIG_LUT[logits_5x8x10[160 + cell] + 128];
@@ -657,8 +652,16 @@ int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
         prev = bc;
     }
 
-    /* Prune weak 1-column border/split noise spikes when > 8 segments */
-    while (use_vn_prior && n_seg > 8) {
+    /* The OCR head emits a 1-line plate entirely in the top CTC row (t < 30) and splits a 2-line
+     * motorbike plate across both rows (measured on rendered 1-/2-line plates). The spike pruning
+     * and 9->8 strip below exist only for 1-line car plates; on 2-line 9..10-char plates they
+     * would delete real characters, so they are disabled when both rows carry characters. */
+    int n_bot = 0;
+    for (int i = 0; i < n_seg; i++) n_bot += (seg_t[i] >= 30);
+    int two_line = (n_bot >= 3 && (n_seg - n_bot) >= 2);
+
+    /* Prune weak 1-column border/split noise spikes when > 8 segments (1-line plates only) */
+    while (use_vn_prior && !two_line && n_seg > 8) {
         int min_i = -1, min_m = 0x7FFFFFFF;
         for (int i = 0; i < n_seg; i++) {
             int eff_m = seg_margin[i] + (seg_len[i] - 1) * 96
@@ -679,7 +682,7 @@ int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
     }
 
     /* Strip 1-column left/right border screw spikes that shifted an 8-char DDLDDDDD plate to 9 */
-    if (use_vn_prior && n_seg == 9) {
+    if (use_vn_prior && !two_line && n_seg == 9) {
         int dummy[16];
         int32_t s9a = score_vn_tpl_slice(lg_q4, seg_t, 0, 9, "DDLDDDDDD", dummy) + 64;
         int32_t s9b = score_vn_tpl_slice(lg_q4, seg_t, 0, 9, "DDLLDDDDD", dummy);

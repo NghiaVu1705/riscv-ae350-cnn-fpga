@@ -137,6 +137,13 @@ def capture(port: str, baud: int, out_root: Path) -> Path:
     out = out_root / time.strftime("board_%Y%m%d_%H%M%S")
     out.mkdir(parents=True, exist_ok=True)
     try:
+        print("[0/4] Kiểm tra đường CPU<->DDR3 thường (256 KB ghi/đọc lại)...")
+        p = transact(ser, 0x02, timeout=60)
+        ddr_errs, _ = struct.unpack_from("<II", p, 0)
+        print(f"      DDR3 self-test: {ddr_errs:,} / 65,536 word sai "
+              + ("-> OK" if ddr_errs == 0 else
+                 "-> LỖI RTL gw_ahb_ddr3.v (bitstream cũ): cần nạp bitstream mới. "
+                 "Đường live/capture không dùng DDR thường nên vẫn đo được."))
         print("[1/4] Bo chụp 1 khung HD, chạy dò + OCR (không qua bộ ổn định)...")
         p = transact(ser, CMD_SNAP_RUN, timeout=20)
         n_det, seq, t_det_ms, t_ocr_ms, reads = struct.unpack_from("<IIIII", p, 0)
@@ -186,7 +193,7 @@ def capture(port: str, baud: int, out_root: Path) -> Path:
     print("[4/4] Đã thả khung, bo chạy live trở lại.")
     (out / "info.json").write_text(json.dumps(
         {"n_det": n_det, "seq": seq, "snapshot_reads": reads, "det_ms": t_det_ms, "ocr_ms": t_ocr_ms,
-         "dets": dets, "roi_xyxy": info_roi}, indent=2, ensure_ascii=False))
+         "ddr_selftest_errors": ddr_errs, "dets": dets, "roi_xyxy": info_roi}, indent=2, ensure_ascii=False))
     print(f"      Lưu tại: {out}")
     return out
 

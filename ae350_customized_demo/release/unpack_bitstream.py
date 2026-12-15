@@ -9,7 +9,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 GZ_PATH = HERE / "ae350_customized_demo.fs.gz"
 OUT_DEFAULT = HERE.parent / "impl" / "pnr" / "ae350_customized_demo.fs"
-EXP_SHA256 = "62dfcfb7333367471ddb087098a1f2fb0e2e901790847e70dd1140a7c378c5b4"
+EXP_SHA256 = "3c6b69765f50288c2a2cfbdd9f088a9c8abc5d04cb1d54598251c8dd28b25570"
 
 
 def main() -> None:

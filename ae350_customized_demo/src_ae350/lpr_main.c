@@ -72,6 +72,11 @@ static uint32_t      g_prev_inf_cyc   = 0u;
 static uint32_t      g_prev_inf_fcnt  = 0u;
 static uint32_t      g_prev_inf_valid = 0u;
 static uint32_t      g_last_total_ms  = 0u;
+static uint32_t      g_capture_cyc    = 0u;   /* mcycle of the last PC command (capture timeout) */
+/* Command payloads and responses live in DLM, not DDR: CPU reads from plain DDR were wrong for
+ * every word with addr[3]=1 on bitstreams before the gw_ahb_ddr3.v read-address fix. */
+static uint32_t      g_resp_dlm[2048];
+static uint8_t       g_rx_small[256] __attribute__((aligned(4)));
 static lpr_tracker_t g_trk;
 static char          g_last_logged_raw[16];
 static uint32_t      g_same_log_skip  = 0u;
@@ -252,6 +257,11 @@ static int stabilizer_vote_update(const char *raw_str, int raw_len,
     if (LK > 0 && L != LK && len_cnt[LK] > 0 && len_cnt[LK] + 2 > len_cnt[L]) L = LK;
 
     if (L == 0) {
+        /* A whole window of unreadable crops: stop showing the old plate text */
+        if (g_trk.ring_fill >= STAB_WIN) {
+            g_trk.locked_len    = 0u;
+            g_trk.locked_raw[0] = '\0';
+        }
         int out_len = (int)g_trk.locked_len;
         for (int k = 0; k < out_len; k++) out_str[k] = g_trk.locked_raw[k];
         out_str[out_len] = '\0';
@@ -704,7 +714,7 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
         g_prev_inf_valid = 1u;
     }
     const uint8_t *img = (const uint8_t *)DDR_IMG_320x240_ADDR;
-    uint8_t *resp      = (uint8_t *)DDR_RESP_BUF_ADDR;
+    uint8_t *resp      = (uint8_t *)g_resp_dlm;
     int8_t *ping       = (int8_t *)(use_cpu ? DDR_CPU_PING_ADDR : CNN_PING_RAM_BASE);
     int8_t *pong       = (int8_t *)(use_cpu ? DDR_CPU_PONG_ADDR : CNN_PONG_RAM_BASE);
     const lpr_layer_desc_t *descs = (const lpr_layer_desc_t *)CNN_DESC_RAM_BASE;
@@ -802,8 +812,11 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
                 led_set(LED0_BIT | LED3_BIT);
                 return;
             }
+            /* Different location (IoU < 20%) => treat as a new plate: drop the old text evidence,
+             * otherwise the previous plate's locked string keeps winning on the new one. */
             g_trk.active   = 0u;
             g_trk.miss_cnt = 0u;
+            evidence_clear();
         }
 
         if (matched_det > 0) {
@@ -988,11 +1001,10 @@ static void proto_stream_end(uint16_t crc)
 
 static void capture_snap_run(void)
 {
-    uint8_t  *resp = (uint8_t *)DDR_RESP_BUF_ADDR;
-    uint32_t *rw   = (uint32_t *)DDR_RESP_BUF_ADDR;
+    uint8_t  *resp = (uint8_t *)g_resp_dlm;
+    uint32_t *rw   = g_resp_dlm;
     int8_t   *ping = (int8_t *)CNN_PING_RAM_BASE;
     int8_t   *pong = (int8_t *)CNN_PONG_RAM_BASE;
-    int8_t   *tensor = (int8_t *)DDR_WORK_BOXES_ADDR;
     const lpr_layer_desc_t *descs = (const lpr_layer_desc_t *)CNN_DESC_RAM_BASE;
     const uint32_t *weights       = (const uint32_t *)CNN_WEIGHT_RAM_BASE;
     const volatile uint16_t *frame = (const volatile uint16_t *)VID_HD_FRAME_BASE;
@@ -1022,10 +1034,11 @@ static void capture_snap_run(void)
     if (n_det > 4) n_det = 4;
 
     uint32_t pos = 20u;
+    uint32_t tensor_pos = 20u + 32u * (uint32_t)n_det;   /* tensor follows the det records */
     for (int i = 0; i < n_det; i++) {
         lpr_hd_crop_160x48_px(frame, hx0[i], hy0[i], hx1[i], hy1[i], ping);
         if (i == 0) {
-            for (int p = 0; p < 48 * 160; p++) tensor[p] = ping[p];
+            for (int p = 0; p < 48 * 160; p++) resp[tensor_pos + (uint32_t)p] = (uint8_t)ping[p] ^ 0x80u;
         }
         (void)cnn_fpga_run(OCR_DESC_BASE, OCR_N_LAYERS);
         char txt[16];
@@ -1041,7 +1054,6 @@ static void capture_snap_run(void)
     }
     uint32_t t2 = ae350_rdcycle();
     if (n_det > 0) {
-        for (int p = 0; p < 48 * 160; p++) resp[pos + (uint32_t)p] = (uint8_t)tensor[p] ^ 0x80u;
         pos += 48u * 160u;
     }
     rw[0] = (uint32_t)n_det;
@@ -1084,12 +1096,11 @@ static void capture_release(void)
     tracker_reset();
 }
 
-static void handle_command(uint8_t cmd, uint32_t len)
+static void handle_command(uint8_t cmd, uint32_t len, uint8_t *rx)
 {
-    uint8_t *rx   = (uint8_t *)DDR_IMG_320x240_ADDR;
-    uint32_t *rxw = (uint32_t *)DDR_IMG_320x240_ADDR;
-    uint8_t *resp = (uint8_t *)DDR_RESP_BUF_ADDR;
-    uint32_t *rw  = (uint32_t *)DDR_RESP_BUF_ADDR;
+    uint32_t *rxw = (uint32_t *)rx;
+    uint8_t *resp = (uint8_t *)g_resp_dlm;
+    uint32_t *rw  = g_resp_dlm;
 
     switch (cmd) {
         case CMD_PING:
@@ -1139,9 +1150,10 @@ static void handle_command(uint8_t cmd, uint32_t len)
             uint32_t out_bk = rxw[2];
             uint32_t out_nb = rxw[3];
             uint32_t in_nb  = len - 16u;
+            if (4u + out_nb > sizeof(g_resp_dlm)) resp = (uint8_t *)DDR_RESP_BUF_ADDR;
             volatile uint8_t *ping = (volatile uint8_t *)CNN_PING_RAM_BASE;
             for (uint32_t i = 0; i < in_nb; i++) ping[i] = rx[16u + i];
-            rw[0] = cnn_fpga_run(d_base, n_lay);
+            ((uint32_t *)resp)[0] = cnn_fpga_run(d_base, n_lay);
             volatile uint8_t *src_out = (volatile uint8_t *)(out_bk ? CNN_PONG_RAM_BASE : CNN_PING_RAM_BASE);
             for (uint32_t i = 0; i < out_nb; i++) resp[4u + i] = src_out[i];
             proto_send(CMD_RUN_CNN_RAW, resp, 4u + out_nb);
@@ -1258,7 +1270,7 @@ int main(void)
             crc = lpr_crc16_update(crc, (uint8_t)((len >> 16) & 0xFFu));
             crc = lpr_crc16_update(crc, (uint8_t)((len >> 24) & 0xFFu));
 
-            uint8_t *rx = (uint8_t *)DDR_IMG_320x240_ADDR;
+            uint8_t *rx = (len <= sizeof(g_rx_small)) ? g_rx_small : (uint8_t *)DDR_IMG_320x240_ADDR;
             for (uint32_t i = 0; i < len; i++) {
                 uint8_t b = uart_getc();
                 rx[i] = b;
@@ -1266,12 +1278,22 @@ int main(void)
             }
             uint16_t rx_crc = (uint16_t)uart_getc() | ((uint16_t)uart_getc() << 8);
             if (rx_crc == crc) {
-                handle_command(cmd, len);
+                handle_command(cmd, len, rx);
+                g_capture_cyc = ae350_rdcycle();
             } else {
-                *(uint32_t *)DDR_RESP_BUF_ADDR = 0xEEEE0001u;
-                proto_send(0xFFu, (uint8_t *)DDR_RESP_BUF_ADDR, 4u);
+                g_resp_dlm[0] = 0xEEEE0001u;
+                proto_send(0xFFu, (uint8_t *)g_resp_dlm, 4u);
             }
             continue;
+        }
+
+        if (g_capture_hold) {
+            /* PC capture tool vanished mid-session: resume live mode after ~5 s of silence */
+            uint32_t lim = g_cyc_per_frame ? g_cyc_per_frame * 150u : 0x7FFFFFFFu;
+            if ((uint32_t)(ae350_rdcycle() - g_capture_cyc) > lim) {
+                capture_release();
+                uart_puts("[LPR-AE350] Capture timeout, live mode resumed.\r\n");
+            }
         }
 
         if (g_weights_ready != 0u && !g_capture_hold) {
