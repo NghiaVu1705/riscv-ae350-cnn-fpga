@@ -34,6 +34,10 @@ EOF
 echo "[build_fpga] Running GowinSynthesis + PnR on $SCRIPT_DIR/ae350_customized_demo.gprj ..."
 "$GW_SH" "$TCL_FILE"
 FS_OUT="$SCRIPT_DIR/impl/pnr/ae350_customized_demo.fs"
+if [[ ! -s "$FS_OUT" || ! "$FS_OUT" -nt "$TCL_FILE" ]]; then
+    echo "ERROR: no fresh bitstream from this build" >&2
+    exit 1
+fi
 echo "[build_fpga] Done! Bitstream: $FS_OUT"
 ls -lh "$FS_OUT"
 
@@ -48,6 +52,11 @@ data = fs_path.read_bytes()
 sha = hashlib.sha256(data).hexdigest()
 
 if rel.is_dir():
+    # Keep the uncompressed release file in sync with the bitstream archive.
+    target = rel / fs_path.name
+    if target.exists():
+        target.chmod(0o644)
+    target.write_bytes(data)
     with gzip.open(rel / "ae350_customized_demo.fs.gz", "wb", compresslevel=9) as gz:
         gz.write(data)
     up = rel / "unpack_bitstream.py"

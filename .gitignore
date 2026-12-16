@@ -36,3 +36,5 @@ venv/
 !/Data/Samples/
 Software/Labeling/data/
 captures/
+
+/ae350_customized_demo/release/LPR_AE350_*.zip

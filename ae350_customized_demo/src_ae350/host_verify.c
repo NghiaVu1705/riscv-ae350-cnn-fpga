@@ -91,6 +91,11 @@ int main(int argc, char **argv)
 
     char plate_txt[16];
     int tlen = lpr_ctc_greedy_decode(pong, plate_txt, 16);
+    if (tlen != 8 || strcmp(plate_txt, "47A54453")) {
+        fprintf(stderr, "[FAIL] Unexpected golden OCR: %s\n", plate_txt);
+        free(raw);
+        return 1;
+    }
     printf("[PASS] C Greedy CTC Decode        : '%s' (len=%d)\n", plate_txt, tlen);
 
     free(raw);

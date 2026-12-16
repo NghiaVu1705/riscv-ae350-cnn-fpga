@@ -75,9 +75,9 @@ Mỗi lớp chiếm **32 byte (8 word 32-bit)** để giải mã địa chỉ b�
 | Địa chỉ | Tên | Quyền | Mô tả |
 |---|---|---|---|
 | `0x0108_0000..0x0109_2BFF` | `VID_FB` | R/W | Framebuffer AI `320×240` (40 BSRAM DPB `32+8`). Đọc từ AE350 trả về mức xám `Gray8` BT.601 tính trực tiếp từ RGB332; ghi từ AE350 khi `hil_fb_mode=1` để chiếu ảnh HIL lên HDMI. |
-| `0x010A_0000` | `VID_CTRL` | R/W | `b0=cam_freeze` (khoá ghi camera khi chụp snapshot), `b1=hil_fb_mode`, `b2=osd_en` (mặc định `1`), `b3=tpg_en` (màu thử nghiệm), `b4=sharpen_disable` (`0` = bật bộ lọc tăng nét 3×3 phần cứng). |
+| `0x010A_0000` | `VID_CTRL` | R/W | `b0=cam_freeze` (khoá ghi camera khi chụp snapshot), `b1=hil_fb_mode`, `b2=osd_en` (mặc định `1`), `b3=tpg_en` (màu thử nghiệm), `b4=sharpen_disable` (`0` = bật bộ lọc tăng nét 3×3 phần cứng), `b5=live_fb` (hiển thị BSRAM và tiếp tục nhận camera khi b1=0). |
 | `0x010A_0004` | `VID_STATUS` | R | `b0=i2c_done`, `b1=i2c_err`, `b2=tmds_lock`, `b3=cam_active`, `b4=hd_ready` (đã lưu ít nhất một khung HD hoàn chỉnh), `b5=hd_cam_drop` (đã loại một khung lỗi), `b6=hd_vid_underflow` (HDMI từng thiếu pixel khi quét), `[15:8]=frame_cnt`, `[31:16]=0xCA56`. Hai cờ lỗi giữ nguyên đến lần reset miền tương ứng. |
-| `0x010A_0008` | `OSD_N_BOX` | R/W | `[2:0]` số biển số cần vẽ trên HDMI (`0..4`). |
+| `0x010A_0008` | `OSD_N_BOX` | R/W | `[2:0]` số biển số cần vẽ trên HDMI (`0..4`). Ghi sau cùng để công bố đồng thời các tọa độ và chuỗi đã ghi vào OSD_SLOT. Ghi 0 để xóa. |
 | `0x010A_000C` | `OSD_STATS` | R/W | Độ trễ suy luận (ms) hiển thị/đọc telemetry. |
 | `0x010A_0010 + k*0x1C` | `OSD_SLOT[0..3]` | W | Mỗi slot 28 B: `+0x00={y0,x0}`, `+0x04={y1,x1}` (toạ độ `320×240`, phần cứng tự nhân `4×3` lên `1280×720`), `+0x08={len,score}`, `+0x0C..+0x14` = 12 ký tự ASCII biển số. |
 | `0x010A_0080` | `VID_SNAPSHOT` | R/W | Ghi 1 để giữ khung HD hoàn chỉnh gần nhất, ghi 0 để nhả. Đọc `[31:16]=0x4844`, `[15:8]` là số thứ tự khung hoàn chỉnh (modulo 256), `b0=ACK`. |

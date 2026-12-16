@@ -440,7 +440,7 @@ module lpr_hdmi_osd (
     end
 
     // -------------------------------------------------------------------------
-    // 2. Latch OSD State cleanly on VSYNC rising edge (0 mid-frame tearing)
+    // 2. Latch OSD State cleanly on VSYNC falling edge (0 mid-frame tearing)
     // -------------------------------------------------------------------------
     reg        vs_prev;
     reg        s_osd_en, s_use_tpg, s_cam_act, s_hil_mod, s_use_hd;
@@ -493,9 +493,8 @@ module lpr_hdmi_osd (
             sharp_sync2 <= sharp_sync1;
             // HCLK publishes shortly after the rising edge. At the falling
             // edge the sample has crossed both synchronizer stages.
-            if (!vs_w && vs_prev)
+            if (!vs_w && vs_prev) begin
                 s_sharp_profile <= sharp_sync2;
-            if (vs_w && !vs_prev) begin
                 s_osd_en  <= osd_en_i;
                 s_cam_act <= cam_active_i;
                 s_hil_mod <= hil_fb_mode_i;

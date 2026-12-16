@@ -75,6 +75,19 @@ def discover_fonts() -> Tuple[List[str], List[str]]:
 
 def sample_plate_spec(rng: np.random.Generator) -> Tuple[str, str, str, bool]:
     """Trả (text_clean, line1_disp, line2_disp, is_2line) phủ đều 31 lớp."""
+    # Biển xe máy có 4 ký tự hàng trên và 5 số hàng dưới. Trộn cả
+    # DD-LL và DD-LD, có dấu gạch hoặc khoảng trống và cặp số lặp.
+    if rng.random() < 0.35:
+        province = str(int(rng.integers(10, 100)))
+        series = str(rng.choice(list(LETTERS)))
+        series += str(rng.choice(list(LETTERS if rng.random() < 0.65 else DIGITS)))
+        digits = rng.integers(0, 10, size=5)
+        if rng.random() < 0.22:
+            k = int(rng.integers(4))
+            digits[k + 1] = digits[k]
+        tail = "".join(map(str, digits))
+        sep = "-" if rng.random() < 0.70 else ""
+        return province + series + tail, province + sep + series, tail[:3] + "." + tail[3:], True
     is_2line = bool(rng.random() < 0.50)
     if rng.random() < 0.70:
         # Biển VN: 2 số + 1 chữ (trong 21 chữ) + 4 hoặc 5 số
@@ -355,6 +368,9 @@ def _make_one_sample(
     cw_crop, ch_crop = max(8.0, cx1 - cx0), max(8.0, cy1 - cy0)
 
     hpx = C.logu(rng, 28.0, 56.0) if is_2line else C.logu(rng, 20.0, 48.0)
+    if len(clean) == 9 and rng.random() < 0.6:
+        # Close-up plates are downsampled from a much taller camera crop.
+        hpx = C.logu(rng, 64.0, 180.0)
     sc = min(hpx / wh0, 1.0)
     out_w = max(24, int(round(cw_crop * sc)))
     out_h = max(16, int(round(ch_crop * sc)))
@@ -503,6 +519,8 @@ def main() -> None:
         "val_per_class": {c: int(va_cnt.get(c, 0)) for c in ALPHABET},
         "train_sources": dict(Counter(ts.tolist())),
         "train_2line_frac": round(float(t2.mean()), 3),
+        "train_lengths": dict(Counter(map(len, tt))),
+        "val_lengths": dict(Counter(map(len, vt))),
         "mean_brightness": {"train": round(float(tx.mean()), 1), "val": round(float(vx.mean()), 1)},
         "filtered_c74_fonts": c74_info,
     }

@@ -20,7 +20,7 @@ TOOL   := py2bin.py
 ifdef FILE
 SRCS := $(FILE)
 else
-SRCS := $(filter-out $(TOOL) sim_rv32.py,$(wildcard *.py))
+SRCS := $(filter-out $(TOOL) sim_rv32.py board_capture.py,$(wildcard *.py))
 endif
 BINS := $(patsubst %.py,$(OUT)/%.bin,$(notdir $(SRCS)))
 

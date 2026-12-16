@@ -28,7 +28,7 @@ MABI    ?= ilp32
 # Physical DDR starts at address zero; allow loads/stores through that address.
 CFLAGS  := -march=$(MARCH) -mabi=$(MABI) -mcmodel=medany \
            -Os -g3 -ffunction-sections -fdata-sections \
-           -fno-builtin -fno-common -fno-delete-null-pointer-checks -Wall -Wextra \
+           -fno-strict-aliasing -fno-builtin -fno-common -fno-delete-null-pointer-checks -Wall -Wextra \
            -nostdlib -ffreestanding
 ASFLAGS := $(CFLAGS)
 LDFLAGS := -T link.ld -nostdlib -Wl,--gc-sections -Wl,-Map=$(BUILD)/$(TARGET).map
@@ -77,6 +77,9 @@ disasm: $(BUILD)/$(TARGET).elf
 host-test: | $(BUILD)
 	cc -O2 -Wall -Wextra -I. host_verify.c lpr_core.c -o $(BUILD)/host_verify
 	./$(BUILD)/host_verify ../../Data/Models
+	./$(BUILD)/host_verify ../../Data/Models/live
+	cc -O2 -Wall -Wextra -DHOST_TEST host_live.c lpr_core.c -o $(BUILD)/host_live
+	./$(BUILD)/host_live
 
 info: $(BUILD)/$(TARGET).elf $(BUILD)/$(TARGET).bin
 	@echo "=== Build output: $(BUILD)/$(TARGET).bin (Flash @ 0x600000 -> XIP @ 0x80000000) ==="

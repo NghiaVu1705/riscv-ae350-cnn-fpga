@@ -82,12 +82,12 @@
 
 static inline void reg_write(uint32_t addr, uint32_t val)
 {
-    *(volatile uint32_t *)addr = val;
+    *(volatile uint32_t *)(uintptr_t)addr = val;
 }
 
 static inline uint32_t reg_read(uint32_t addr)
 {
-    return *(volatile uint32_t *)addr;
+    return *(volatile uint32_t *)(uintptr_t)addr;
 }
 
 #ifdef __riscv

@@ -573,7 +573,7 @@ def decode_plate_nms(logit_base, out_boxes_addr):
                 if y1 > 239:
                     y1 = 239
 
-                if n_cand < 16:
+                if n_cand < 80:
                     base = out_boxes_addr + n_cand * 24
                     mem32[base] = x0
                     mem32[base + 4] = y0
@@ -851,6 +851,7 @@ def handle_command(cmd, length):
             for i in range(76800):
                 mem8[VID_FB_BASE + i] = mem8[DDR_IMG_320x240 + i]
         pos = run_lpr_on_ddr_img(0)
+        osd_push_from_resp(mem32[DDR_RESP_BUF], mem32[DDR_RESP_BUF + 8], mem32[DDR_RESP_BUF + 12])
         proto_send(CMD_RUN_LPR, DDR_RESP_BUF, pos)
         return
 
@@ -859,7 +860,6 @@ def osd_push_from_resp(n_det, det_cyc, ocr_cyc):
     if shr_u(mem32[VID_STATUS], 16) != 0xCA56:
         return
     n_show = n_det if n_det <= 4 else 4
-    mem32[VID_OSD_NBOX] = n_show
     mem32[VID_OSD_STATS] = (det_cyc + ocr_cyc) // 50000   # ước lượng ms @ 50 MHz
     for i in range(n_show):
         rec = DDR_RESP_BUF + 20 + i * 28
@@ -881,6 +881,7 @@ def osd_push_from_resp(n_det, det_cyc, ocr_cyc):
         mem32[slot + 12] = t0
         mem32[slot + 16] = t1
         mem32[slot + 20] = t2
+    mem32[VID_OSD_NBOX] = n_show  # công bố trọn bộ sau khi ghi xong các slot
 
 
 def run_lpr_on_ddr_img(native_hd):
@@ -949,7 +950,6 @@ def run_lpr_on_ddr_img(native_hd):
     mem32[DDR_RESP_BUF + 8] = det_cyc
     mem32[DDR_RESP_BUF + 12] = ocr_cyc_sum
     mem32[DDR_RESP_BUF + 16] = decode_cyc + (t4 - t3)
-    osd_push_from_resp(n_det, det_cyc, ocr_cyc_sum)
     led_set(0x09)                          # LED0 + LED3 sáng = sẵn sàng
     return pos
 
@@ -977,7 +977,7 @@ def live_vid_ctrl():
     if mem32[DDR_STATE_TPG] != 0:
         return 0x0C
     if mem32[DDR_STATE_FBSRAM] != 0:
-        return 0x06
+        return 0x24  # BSRAM live, HIL tắt để camera tiếp tục cập nhật
     return 0x04
 
 

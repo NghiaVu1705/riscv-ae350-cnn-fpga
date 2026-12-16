@@ -147,21 +147,30 @@ def capture(port: str, baud: int, out_root: Path) -> Path:
         print("[1/4] Bo chụp 1 khung HD, chạy dò + OCR (không qua bộ ổn định)...")
         p = transact(ser, CMD_SNAP_RUN, timeout=20)
         n_det, seq, t_det_ms, t_ocr_ms, reads = struct.unpack_from("<IIIII", p, 0)
+        if seq == 0xFFFFFFFF:
+            raise RuntimeError("Chưa có khung HD hoàn chỉnh để chụp. Kiểm tra cờ cam, hd và drop.")
         pos = 20
         dets = []
         for _ in range(n_det):
             x0, y0, x1, y1, sc, conf, tlen, view = struct.unpack_from("<hhhhHHHH", p, pos)
             txt = p[pos + 16:pos + 32].split(b"\0")[0][:tlen].decode("ascii", "replace")
             dets.append({"box": [x0, y0, x1, y1], "score": sc, "margin_q4": conf, "text": txt,
-                         "view": "center640" if view else "wide1280"})
+                         "view": "center640" if view & 1 else "wide1280", "rotated": bool(view & 2)})
             pos += 32
         ocr_in = None
+        output_crc = package_crc = None
+        if len(p) == pos + 7680 + 8:
+            tag, package_crc = struct.unpack_from("<II", p, pos + 7680)
+            if tag >> 16 == 0x4352:
+                output_crc = tag & 0xFFFF
         if n_det:
             ocr_in = np.frombuffer(p[pos:pos + 7680], dtype=np.uint8).reshape(48, 160)
             save_gray(out / "ocr_in_160x48.png", ocr_in)
         print(f"      n_det={n_det} seq={seq} snapshot_reads={reads:,} det={t_det_ms}ms ocr={t_ocr_ms}ms")
+        if package_crc is not None:
+            print(f"      LPRW CRC32={package_crc:08X}")
         for d in dets:
-            print(f"      -> '{d['text']}' box={d['box']} score={d['score']} view={d['view']}")
+            print(f"      -> '{d['text']}' box={d['box']} score={d['score']} view={d['view']} rotate180={d['rotated']}")
 
         print("[2/4] Tải ảnh toàn khung (thu nhỏ 4x, ~57 KB)...")
         p = transact(ser, CMD_SNAP_ROI, struct.pack("<HHHHH", 0, 0, 1280, 720, 4), timeout=60, label="thumb")
@@ -193,6 +202,7 @@ def capture(port: str, baud: int, out_root: Path) -> Path:
     print("[4/4] Đã thả khung, bo chạy live trở lại.")
     (out / "info.json").write_text(json.dumps(
         {"n_det": n_det, "seq": seq, "snapshot_reads": reads, "det_ms": t_det_ms, "ocr_ms": t_ocr_ms,
+         "lprw_crc32": package_crc, "ocr_logits_crc16": output_crc,
          "ddr_selftest_errors": ddr_errs, "dets": dets, "roi_xyxy": info_roi}, indent=2, ensure_ascii=False))
     print(f"      Lưu tại: {out}")
     return out
@@ -205,13 +215,25 @@ def analyze(folder: Path, truth: str | None) -> None:
     try:
         import cv2
         from lpr_engine import LPREngine, _ctc_decode_with_conf
+        from export_int8 import golden_run_model
     except Exception as e:  # pragma: no cover
         print(f"\n[PHÂN TÍCH] Máy này thiếu môi trường ({e}).")
         print("  Chép thư mục kết quả sang MacBook rồi chạy lại với --analyze.")
         return
 
     info = json.loads((folder / "info.json").read_text())
-    eng = LPREngine()
+    models = ROOT / "Data/Models"
+    pkg = info.get("lprw_crc32")
+    if pkg is not None:
+        paths = [models / "live", models, ROOT]
+        models = next((p for p in paths if (p / "lpr_weights.bin").is_file() and
+                       struct.unpack_from("<I", (p / "lpr_weights.bin").read_bytes(), 24)[0] == pkg), None)
+        if not models:
+            print(f"Không tìm thấy trọng số khớp CRC32 {pkg:08X}. Chưa thể so sánh với bo.")
+            return
+    else:
+        print("Bản chụp cũ không có CRC32 trọng số. Tạm dùng Data/Models gốc.")
+    eng = LPREngine(models / "lpr_weights.bin", models / "platenet_t.pt", models / "plateocr_ctc.pt")
     print("\n================= PHÂN TÍCH LỖI =================")
     if not info["dets"]:
         thumb = load_gray(folder / "thumb_320x180")
@@ -226,9 +248,14 @@ def analyze(folder: Path, truth: str | None) -> None:
 
     # [A] FPGA CNN vs golden INT8 on identical tensor
     golden_txt, _ = _ctc_decode_with_conf(eng._run_ocr(ocr_in, "int8"))
-    a_ok = golden_txt == board_txt
-    print(f"[A] CNN FPGA trên bo : '{board_txt}'  | golden INT8 cùng tensor: '{golden_txt}'  -> "
-          + ("KHỚP (RTL CNN đúng)" if a_ok else "LỆCH => lỗi RTL khối CNN / bộ nhớ trọng số!"))
+    print(f"[A] Firmware VN-CTC: '{board_txt}' | INT8 greedy cùng tensor: '{golden_txt}'")
+    crc_ok = None
+    if info.get("ocr_logits_crc16") is not None:
+        raw, _ = golden_run_model(ocr_in, eng.ocr_q)
+        crc_ok = crc16(raw.tobytes()) == info["ocr_logits_crc16"]
+        print("    CRC16 của 3.840 byte đầu ra CNN:", "KHỚP" if crc_ok else "LỆCH")
+    else:
+        print("    Thiếu CRC đầu ra. Hai bộ giải mã có thể trả chuỗi khác nhau từ cùng logits.")
 
     # [B] board crop vs MacBook-style crop on board pixels
     roi = load_gray(folder / "roi")
@@ -237,6 +264,8 @@ def analyze(folder: Path, truth: str | None) -> None:
     crop = roi[y0 - ry0:y1 - ry0, x0 - rx0:x1 - rx0]
     interp = cv2.INTER_AREA if crop.shape[1] >= 160 else cv2.INTER_LINEAR
     mac_in = cv2.resize(crop, (160, 48), interpolation=interp)
+    if d0.get("rotated"):
+        mac_in = cv2.rotate(mac_in, cv2.ROTATE_180)
     mac_box_txt, _ = _ctc_decode_with_conf(eng._run_ocr(mac_in, "int8"))
     mad = float(np.abs(mac_in.astype(int) - ocr_in.astype(int)).mean())
     print(f"[B] Cắt theo hộp của bo: bo='{board_txt}' MacBook-resize='{mac_box_txt}' "
@@ -257,20 +286,18 @@ def analyze(folder: Path, truth: str | None) -> None:
           f"{gray_lo:.0f}..{gray_hi:.0f}, độ nét (Laplacian var) = {sharp:.0f}")
 
     print("\n---------------- KẾT LUẬN ----------------")
-    if not a_ok:
-        print("=> RTL: khối CNN trên FPGA tính sai so với mô hình chuẩn. Cần sửa RTL/bitstream.")
+    if crc_ok is False:
+        print("=> Đầu ra CNN khác mô phỏng. Kiểm tra truyền tensor, BSRAM và trọng số trước khi kết luận.")
         return
     if truth:
         t = truth.upper().replace("-", "").replace(".", "").replace(" ", "")
         if board_txt == t:
-            print("=> Bo đọc ĐÚNG khung này. Nếu live vẫn nhảy: do bộ ổn định / tốc độ khung.")
+            print("=> Bo đọc đúng khung này. Cần chuỗi nhiều khung để đánh giá độ ổn định.")
         elif mac_full == t or mac_box_txt == t:
-            print("=> FIRMWARE: chính điểm ảnh của bo, MacBook đọc đúng còn bo đọc sai "
-                  "=> lỗi ở cách bo dò hộp/cắt ảnh. Gửi thư mục này để sửa đúng chỗ.")
+            print("=> Thử đối chiếu hộp, tensor sau resize và hai cách giải mã.")
         else:
-            print("=> ẢNH ĐẦU VÀO: ngay cả pipeline MacBook cũng đọc sai trên CHÍNH điểm ảnh của bo "
-                  "=> không phải lỗi firmware hay RTL; ảnh OV5640 (nét / phơi sáng / cỡ biển) "
-                  "vượt quá khả năng của mô hình hiện tại.")
+            print("=> Cả hai đường đều đọc sai. Kiểm tra độ khít của hộp, hướng chữ, dữ liệu huấn luyện "
+                  "và chất lượng ảnh. Chỉ một khung chưa đủ để kết luận nguyên nhân.")
             if sharp < 60:
                 print("   Độ nét rất thấp: ống kính OV5640 bị mờ ở khoảng cách này — đưa biển xa hơn"
                       " (~30-60 cm) hoặc chỉnh lấy nét.")

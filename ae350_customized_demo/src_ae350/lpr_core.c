@@ -44,7 +44,7 @@ void lpr_rgb565_to_gray(const uint16_t *src, uint8_t *dst, int w, int h)
     }
 }
 
-/* Pure 16-bit halfword (lhu) DDR3 snapshot row reader — matches tested HSIZE=1 path */
+/* Count RGB565 pixels, independently of the number of AHB transactions. */
 uint32_t lpr_hd_reads = 0u;
 
 uint8_t lpr_hd_gray_at(const volatile uint16_t *rgb565, int x, int y)
@@ -56,9 +56,20 @@ static void fetch_hd_gray_span(const volatile uint16_t *row_base, int x0, int w,
 {
     const volatile uint16_t *p = row_base + x0;
     lpr_hd_reads += (uint32_t)w;
-    for (int i = 0; i < w; i++) {
-        out_g[i] = bt601_gray565(p[i]);
+    /* The pinned frame is immutable, 2560-byte pitch, little endian.
+     * Peel an unaligned edge and fetch adjacent pixels in one AHB transfer. */
+    typedef uint32_t rgb_pair_t __attribute__((__may_alias__));
+    int i = 0;
+    if (((uintptr_t)p & 2u) && w) {
+        out_g[0] = bt601_gray565(p[0]);
+        i = 1;
     }
+    for (; i + 1 < w; i += 2) {
+        uint32_t pair = *(const volatile rgb_pair_t *)(p + i);
+        out_g[i] = bt601_gray565((uint16_t)pair);
+        out_g[i + 1] = bt601_gray565((uint16_t)(pair >> 16));
+    }
+    if (i < w) out_g[i] = bt601_gray565(p[i]);
 }
 
 void lpr_hd_detector_input(const volatile uint16_t *rgb565, int8_t *dst, int center)
@@ -337,8 +348,8 @@ void lpr_crop_resize_160x48_int8(const uint8_t *src_320x240,
     if (y1 > 240) y1 = 240;
     int cw = x1 - x0;
     int ch = y1 - y0;
-    if (cw < 4) cw = 4;
-    if (ch < 4) ch = 4;
+    if (cw < 4) { cw = 4; if (x0 > 316) x0 = 316; }
+    if (ch < 4) { ch = 4; if (y0 > 236) y0 = 236; }
 
     uint32_t cached_proj[160];
     uint16_t h_wsum[160];
@@ -510,8 +521,11 @@ int lpr_decode_plate_hd(const int8_t *logits_5x8x10, int center,
 
                 int w_raw = x1_hd - x0_hd;
                 int h_raw = y1_hd - y0_hd;
-                int px = (w_raw >= 300) ? ((w_raw * 2 + 12) / 25) : ((w_raw + 10) / 20);
-                int py = (h_raw + 10) / 20;
+                /* A large two-line prediction already contains ample border.
+                 * Further padding includes the hand/background and shrinks the ink. */
+                int large_card = w_raw >= 280 && h_raw >= 200 && w_raw < 2 * h_raw;
+                int px = large_card ? 0 : (w_raw + 10) / 20;
+                int py = large_card ? 0 : (h_raw + 10) / 20;
                 x0_hd -= px; x1_hd += px;
                 y0_hd -= py; y1_hd += py;
                 if (x0_hd < 0) x0_hd = 0;
@@ -592,7 +606,7 @@ void lpr_ctc_unpack_q4(const int8_t *logits_64x2x30, int16_t lg_q4[60][32])
         for (int t = 0; t < 30; t++) {
             int tt = half * 30 + t;
             for (int c = 0; c < 32; c++) {
-                lg_q4[tt][c] = (int16_t)((int16_t)logits_64x2x30[(ch_off + c) * 60 + row_off + t] << 4);
+                lg_q4[tt][c] = (int16_t)(logits_64x2x30[(ch_off + c) * 60 + row_off + t] * 16);
             }
         }
     }
@@ -624,6 +638,8 @@ int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
 {
     int seg_t[20], seg_c[20], seg_len[20], seg_margin[20];
     int n_seg = 0, prev = -1;
+    if (out_conf) *out_conf = 0;
+    if (max_len <= 0) return 0;
 
     for (int t = 0; t < 60; t++) {
         int bc = 0;
@@ -684,7 +700,7 @@ int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
     /* Strip 1-column left/right border screw spikes that shifted an 8-char DDLDDDDD plate to 9 */
     if (use_vn_prior && !two_line && n_seg == 9) {
         int dummy[16];
-        int32_t s9a = score_vn_tpl_slice(lg_q4, seg_t, 0, 9, "DDLDDDDDD", dummy) + 64;
+        int32_t s9a = score_vn_tpl_slice(lg_q4, seg_t, 0, 9, "DDLDDDDDD", dummy);
         int32_t s9b = score_vn_tpl_slice(lg_q4, seg_t, 0, 9, "DDLLDDDDD", dummy);
         int32_t s9  = (s9a > s9b) ? s9a : s9b;
         if (seg_len[0] == 1 && seg_t[0] <= 6 && seg_c[3] >= 10 && seg_c[2] < 10) {
@@ -733,7 +749,9 @@ int lpr_ctc_decode_q4_vn(const int16_t lg_q4[60][32], int use_vn_prior,
         tpls[0] = "DDLDDDDDD";
         tpls[1] = "DDLLDDDDD";
     }
-    int prior_q4_0 = (n_seg == 8) ? 96 : ((n_seg == 9) ? 64 : 0);
+    /* Motorbike series can end in a letter or digit. A digit bonus here
+     * was turning a slightly stronger B into an 8 on two-line cards. */
+    int prior_q4_0 = (n_seg == 8) ? 96 : 0;
     int32_t raw_sum = 0;
     for (int i = 0; i < n_seg; i++) raw_sum += lg_q4[seg_t[i]][seg_c[i]];
 
@@ -769,7 +787,9 @@ int lpr_ctc_decode_vn(const int8_t *logits_64x2x30, char *out_str,
 
 int lpr_ctc_greedy_decode(const int8_t *logits_64x2x30, char *out_str, int max_len)
 {
-    return lpr_ctc_decode_vn(logits_64x2x30, out_str, max_len, 0);
+    int16_t lg_q4[60][32];
+    lpr_ctc_unpack_q4(logits_64x2x30, lg_q4);
+    return lpr_ctc_decode_q4_vn(lg_q4, 0, out_str, max_len, 0);
 }
 
 /* -----------------------------------------------------------------------------

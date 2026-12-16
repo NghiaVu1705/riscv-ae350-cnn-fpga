@@ -149,6 +149,10 @@ def calibrate_and_quantize(
         if amax < 1e-6:
             amax = 1.0
         s_y = amax / 127.0
+        # The AE350 sigmoid/exp tables decode this specific output scale.
+        # Changing it after training moves the ROI even when CNN bytes match.
+        if model_prefix == "det" and idx == len(layers_spec) - 1:
+            s_y = 0.08693624287843704
 
         if has_pool:
             y = torch.nn.functional.max_pool2d(y, 2)

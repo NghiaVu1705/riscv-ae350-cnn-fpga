@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Timing-0%20%2F%2072%2C812%20Setup%20Violations-24a148?style=for-the-badge" alt="Timing">
 </p>
 <p>
-  <img src="https://img.shields.io/badge/Power-801.7%20mW%20%7C%20Tj%2034.8%C2%B0C-007d79?style=for-the-badge" alt="Power">
+  <img src="https://img.shields.io/badge/Power-731.8%20mW%20%7C%20Tj%2033.9%C2%B0C-007d79?style=for-the-badge" alt="Power">
   <img src="https://img.shields.io/badge/Verification-100%25%20Bit--Exact%20(13%2F13%20Layers)-da1e28?style=for-the-badge" alt="Bit-Exact">
   <img src="https://img.shields.io/badge/Video-Native%20720p60%20RGB565%20%2B%203x3%20Sharpen-ff832b?style=for-the-badge" alt="Video">
 </p>
@@ -34,6 +34,10 @@
 
 <a id="highlights"></a>
 
+## Nạp bản camera Live HD v2
+
+Chạy `make flash-kit` để tạo ZIP từ bản phát hành đã kiểm tra SHA-256. Xem [hướng dẫn nạp và kiểm tra UART](ae350_customized_demo/release/README.md). Bản C dùng **`Data/Models/live/lpr_weights.bin`**. Mô hình gốc ở thư mục cha vẫn dùng cho bài kiểm thử Python và đối chiếu.
+
 ## ✨ Điểm nổi bật
 
 <table>
@@ -52,7 +56,7 @@
 - Cấu hình tự động **OV5640 720p30** qua **PMOD1 + PMOD2** (SCCB + watchdog phục hồi khi cắm lại).
 - **Bốn bank `1280×720` RGB565** trên DDR3 với FIFO HDMI 4096 pixel. LCD lặp khung tốt gần nhất nếu camera gửi khung lỗi. Bộ lọc nét 3×3 dùng điểm ảnh chính giữa và giữ đúng tọa độ với khung OSD với cả ba mức hiển thị.
 - Detector lấy mẫu và OCR cắt vùng biển từ cùng khung HD đang được giữ. UART2 nhận phím `0` (ảnh gốc), `1` (tăng nét ⅛), `2` (tăng nét ¼). Luồng HIL dùng framebuffer 320×240.
-- Camera live ưu tiên vùng giữa 640×360 ở ba trong bốn khung đã xử lý. Khung thứ tư ưu tiên toàn cảnh. Khi lượt đầu không có hộp, detector thử góc nhìn còn lại trước khi nhả khung.
+- Firmware C quét vùng giữa 640×360 trước. Khi trượt hoặc hộp sát mép, detector quét toàn cảnh trên cùng ảnh HD. HDMI cập nhật cả hộp và chữ cùng lúc.
 
 </td>
 </tr>
@@ -60,8 +64,8 @@
 <td width="50%" valign="top">
 
 ### 🐍 Firmware Biên dịch trực tiếp Python → RV32IM
-- Trình biên dịch tự phát triển [`Compilation_Tools/py2bin.py`](Compilation_Tools/py2bin.py) biên dịch trực tiếp [`lpr_ae350_app.py`](Compilation_Tools/lpr_ae350_app.py) thành mã máy **RV32IM `.bin` (`33,7 KiB`)** — **không cần GCC**.
-- Song hành cùng bản đối chứng **C bare-metal** ([`src_ae350/`](ae350_customized_demo/src_ae350/)) kích thước chỉ **`7,3 KiB`**.
+- Trình biên dịch tự phát triển [`Compilation_Tools/py2bin.py`](Compilation_Tools/py2bin.py) biên dịch trực tiếp [`lpr_ae350_app.py`](Compilation_Tools/lpr_ae350_app.py) thành mã máy **RV32IM `.bin` (`40,9 KiB`)** — **không cần GCC**.
+- Song hành cùng bản đối chứng **C bare-metal** ([`src_ae350/`](ae350_customized_demo/src_ae350/)) kích thước chỉ **`21,3 KiB`**.
 - Chạy đồng thời **Standalone** (tự nạp trọng số từ Flash `@ 0x700000`, không cần PC), **PC HIL UART2 CRC16**, và **Log ASCII trực tiếp về Terminal** (`P15`/`N16`, `115200 8N1`).
 
 </td>
@@ -69,7 +73,7 @@
 
 ### 🔬 Kiểm chứng Bit-Exact 3 chiều & Đóng Timing 100%
 - **Bit-Exact 100,00%** giữa `PyTorch INT8 Golden == Verilog RTL == C AE350`: **`400/400 B`** (`PlateNet-T+`) và **`3.840/3.840 B`** (`PlateOCR_CTC`) — **0 byte sai lệch** trên toàn bộ 13 lớp CNN.
-- **Post-PnR sạch hoàn toàn** (`GW5AST-138B`, CheckSum `0xA4C6`): **`0 / 72.812` vi phạm setup/hold** trên mọi miền xung, tiêu thụ chỉ **`801,7 mW` (`Tj = 34,8°C`)** không cần tản nhiệt.
+- **Gowin 0x5293** ghi nhận 0 vi phạm setup/hold trên 74.469 điểm được phân tích. Xem [ghi chú phát hành](ae350_customized_demo/release/README.md) về cảnh báo định tuyến clock và phạm vi kiểm thử.
 
 </td>
 </tr>
@@ -148,33 +152,33 @@ flowchart TB
 
 ## 📊 Kết quả PPA, Hiệu năng & Độ chính xác AI
 
-### 1. Tài nguyên và timing sau place-and-route (GW5AST-138B, checksum `0xA4C6`)
+### 1. Tài nguyên và timing sau place-and-route (GW5AST-138B, checksum `0x5293`)
 
 | Hạng mục | Kết quả |
 |---|---:|
-| Logic | 17.672 / 138.240 |
-| Thanh ghi | 18.716 / 139.140 |
+| Logic | 17.388 / 138.240 |
+| Thanh ghi | 19.572 / 139.140 |
 | DSP | 76 / 298 |
-| BSRAM | 335 / 340 |
-| Vi phạm setup / hold trên 72.812 điểm được phân tích | 0 / 0 |
-| Công suất ước tính của Gowin | 801,7 mW |
+| BSRAM | 315 / 340 |
+| Vi phạm setup / hold trên 74.469 điểm được phân tích | 0 / 0 |
+| Công suất ước tính của Gowin | 731,8 mW |
 
 <details>
 <summary>📈 <b>Xem chi tiết Fmax từng miền xung & tiến hóa PPA qua 5 vòng thiết kế</b></summary>
 
 | Miền xung | Mục tiêu (MHz) | Fmax sau định tuyến (MHz) |
 |---|---:|---:|
-| CNN và AHB DDR | 50,000 | 57,492 |
-| DDR3 user | 100,000 | 129,326 |
-| AHB | 50,000 | 79,558 |
-| HDMI | 74,167 | 89,703 |
-| PCLK camera | 85,034 | 204,983 |
+| CNN và AHB DDR | 50,000 | 60,025 |
+| DDR3 user | 100,000 | 121,718 |
+| AHB | 50,000 | 84,751 |
+| HDMI | 74,167 | 102,952 |
+| PCLK camera | 85,034 | 210,030 |
 
 Chi tiết 5 vòng tối ưu xem tại [`docs/PPA_REPORT.md`](docs/PPA_REPORT.md).
 
 </details>
 
-### 2. Độ chính xác Mô hình AI (`FP32` vs `INT8` trên tập Test độc lập Fold 0)
+### 2. Độ chính xác mô hình gốc (`FP32` vs `INT8` trên tập Test độc lập Fold 0)
 
 | Mô hình & Tập đánh giá | Chỉ số | FP32 | **INT8 (FPGA)** | Sai lệch lượng tử |
 |---|---|---:|---:|---:|
@@ -184,7 +188,9 @@ Chi tiết 5 vòng tối ưu xem tại [`docs/PPA_REPORT.md`](docs/PPA_REPORT.md
 | ↳ Biển 1 dòng (`n=47`) / Biển 2 dòng (`n=44`) | `Exact Match` | `78,7%` / `75,0%` | **`78,7%`** / **`75,0%`** | **`0,00%`** |
 | **`PlateOCR_CTC`** · `val_synth31` đủ 31 ký tự VN (`n=1.000`) | `Char Acc` / `Exact` | `87,63%` / `65,70%` | **`87,66%`** / **`65,90%`** | **`+0,03%` / `+0,20%`** |
 
-Đánh giá đường nhận diện từ ảnh 720p dùng 87 ảnh tĩnh ở fold 0, với 91 biển đã gán nhãn. Đường cũ định vị đúng 26 biển (IoU ≥ 0,50) và đọc đúng toàn chuỗi 4 biển. Đường HD mới đạt 60 và 34 biển tương ứng, với 93 lượt detector. Trong tập này, 90/91 tâm biển nằm trong vùng quét giữa. Chạy lại bằng `Software/Dataset/.venv/bin/python Software/Dataset/eval_native_hd.py --fold 0`.
+Bản Live HD v2 có [báo cáo riêng](Data/Models/live/README.md).
+
+Đánh giá cũ của đường nhận diện từ ảnh 720p dùng 87 ảnh tĩnh ở fold 0, với 91 biển đã gán nhãn. Đường cũ định vị đúng 26 biển (IoU ≥ 0,50) và đọc đúng toàn chuỗi 4 biển. Đường HD mới đạt 60 và 34 biển tương ứng, với 93 lượt detector. Trong tập này, 90/91 tâm biển nằm trong vùng quét giữa. Chạy lại bằng `Software/Dataset/.venv/bin/python Software/Dataset/eval_native_hd.py --fold 0`.
 
 ### 3. Kết quả Kiểm chứng Tự động (100% PASS)
 
@@ -206,10 +212,11 @@ Chi tiết 5 vòng tối ưu xem tại [`docs/PPA_REPORT.md`](docs/PPA_REPORT.md
 
 ```bash
 make verify-all      # Kiểm chứng toàn bộ: RTL CNN + RTL Video/HDMI + C host + Python RV32IM + HIL
-make unpack-fpga     # Giải nén & kiểm tra SHA-256 Bitstream release (0xA4C6) sẵn sàng nạp board
+make unpack-fpga     # Giải nén & kiểm tra SHA-256 Bitstream release (0x5293) sẵn sàng nạp board
 make fpga            # Tổng hợp & PnR lại Bitstream FPGA .fs từ RTL bằng Gowin EDA (gw_sh)
 make fw              # Biên dịch cả Firmware Python (py2bin.py) và Firmware C (riscv64-elf-gcc)
-make ai-export       # Xuất lại trọng số INT8 (lpr_weights.bin + rtl_hex/)
+make ai-export       # Xuất lại trọng số gốc dùng cho Python/HIL
+make flash-kit       # Tạo gói nạp Live HD v2 từ bản phát hành
 ```
 
 ### 2. Nạp vào Flash SPI 16 MB bằng Gowin Programmer
@@ -218,9 +225,9 @@ make ai-export       # Xuất lại trọng số INT8 (lpr_weights.bin + rtl_hex
 
 | Bước | Địa chỉ Flash | Operation trên Gowin Programmer | Tệp cần nạp | Kích thước | Vai trò |
 |:---:|---|---|---|---:|---|
-| **1** | **`0x000000`** | `exFlash Erase,Program Arora V` | `ae350_customized_demo/impl/pnr/ae350_customized_demo.fs` *(hoặc từ `release/`)* | `42,3 MB` *(~4,5 MB flash)* | Bitstream FPGA `0xA4C6` (AE350 + CNN + 720p60 DDR3 VFB + 3×3 Sharpen + Dual-HDMI) |
-| **2** | **`0x600000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `ae350_customized_demo/release/lpr_ae350_app.bin` *(hoặc `Compilation_Tools/out/lpr_ae350_app.bin` / `lpr_firmware_c.bin`)* | `33,7 KiB` *(hoặc `7,3 KiB`)* | Firmware RISC-V AE350 XIP (`0x8000_0000`) |
-| **3** | **`0x700000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `Data/Models/lpr_weights.bin` | `217,6 KiB` | Ảnh trọng số kép `LPRW v1.0` cho chế độ **Standalone** |
+| **1** | **`0x000000`** | `exFlash Erase,Program Arora V` | `ae350_customized_demo/impl/pnr/ae350_customized_demo.fs` *(hoặc từ `release/`)* | `42,1 MB` *(~4,5 MB flash)* | Bitstream FPGA `0x5293` (AE350 + CNN + 720p60 DDR3 VFB + 3×3 Sharpen + Dual-HDMI) |
+| **2** | **`0x600000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `ae350_customized_demo/release/lpr_firmware_c.bin` | `21,3 KiB` | Firmware C Live HD v2 |
+| **3** | **`0x700000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `Data/Models/live/lpr_weights.bin` | `217,6 KiB` | Ảnh trọng số kép `LPRW v1.0` cho chế độ **Standalone** |
 
 ### 3. Kết nối Phần cứng trên Sipeed Tang Mega 138K Pro Dock
 
@@ -306,7 +313,7 @@ riscv-ae350-cnn-fpga/
 ├── ae350_customized_demo/            # Dự án Gowin FPGA + Verilog RTL + Testbench + Firmware C
 │   ├── ae350_customized_demo.gprj    # Project Gowin EDA (GW5AST-LV138FPG676AC1/I0)
 │   ├── build_fpga.sh                 # Script build headless Synthesis + PnR -> .fs
-│   ├── release/                      # Gói sản phẩm nhị phân nạp ngay (0xA4C6 .fs.gz, .bin, SHA256SUMS)
+│   ├── release/                      # Gói sản phẩm nhị phân nạp ngay (0x5293 .fs.gz, .bin, SHA256SUMS)
 │   ├── HUONG_DAN_AE350.md            # Hướng dẫn nạp Gowin Programmer & chẩn đoán board
 │   ├── src/
 │   │   ├── ae350_customized_demo.v   # Top SoC: AE350 + 3-Lane DDR3 + AHB Interconnect + CNN + Video HD
@@ -331,13 +338,13 @@ riscv-ae350-cnn-fpga/
 │   ├── sim/
 │   │   ├── tb_lpr_cnn_accel.v        # Testbench tự kiểm chứng bit-exact 13/13 lớp CNN
 │   │   └── tb_video_hdmi.v           # Testbench Camera DVP -> DDR3 VFB -> 3×3 Sharpen -> HDMI OSD
-│   └── src_ae350/                    # Firmware C bare-metal (7,3 KiB, FPGA MMIO + CPU baseline)
+│   └── src_ae350/                    # Firmware C bare-metal (21,3 KiB, FPGA MMIO + CPU baseline)
 │       ├── Makefile, link.ld, start.S, ae350.h
 │       └── lpr_luts.h, lpr_core.{h,c}, lpr_main.c, main.c, host_verify.c
 ├── Compilation_Tools/                # Trình biên dịch trực tiếp Python -> RV32IM .bin (zero-GCC)
 │   ├── Makefile
 │   ├── py2bin.py                     # Compiler Python -> RV32IM + .rodata + CSR
-│   ├── lpr_ae350_app.py              # Firmware LPR hoàn chỉnh viết bằng Python thuần (33,7 KiB)
+│   ├── lpr_ae350_app.py              # Firmware LPR hoàn chỉnh viết bằng Python thuần (40,9 KiB)
 │   ├── led_blink.py                  # Firmware test LED blink
 │   └── sim_rv32.py                   # Trình mô phỏng RV32IM thực thi trực tiếp file .bin
 ├── Software/

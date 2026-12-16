@@ -10,7 +10,7 @@
 //     - Write (AE350, when hil_fb_mode=1): converts Gray8 -> RGB332 to display
 //       UART2 HIL images directly on HDMI!
 //   0x400A_0000 - 0x400A_00FF : Video & OSD Control Registers
-//     +0x00 VID_CTRL   (R/W): b0=cam_freeze, b1=hil_fb_mode, b2=osd_en(def 1), b3=tpg_en
+//     +0x00 VID_CTRL   (R/W): b0=cam_freeze, b1=hil_fb_mode, b2=osd_en(def 1), b3=tpg_en, b5=live RGB332
 //     +0x04 VID_STATUS (R)  : b0=i2c_done, b1=i2c_err, b2=tmds_lock, b3=cam_active,
 //                             [15:8]=frame_cnt, [31:16]=0xCA56
 //     +0x08 OSD_N_BOX  (R/W): [2:0] number of plates (0..4)
@@ -115,6 +115,7 @@ module lpr_video_hdmi_top (
     // -------------------------------------------------------------------------
     reg        reg_cam_freeze;
     reg        reg_hil_fb_mode;
+    reg        reg_live_fb;  // display RGB332 without pausing camera writes (unlike HIL)
     reg        reg_osd_en;
     reg        reg_tpg_en;
     reg        reg_sharpen_en;
@@ -186,6 +187,7 @@ module lpr_video_hdmi_top (
         if (!hresetn) begin
             reg_cam_freeze  <= 1'b0;
             snapshot_request <= 1'b0;
+            reg_live_fb     <= 1'b0;
             reg_hil_fb_mode <= 1'b0;
             reg_osd_en      <= 1'b1;
             reg_tpg_en      <= 1'b0;
@@ -208,6 +210,7 @@ module lpr_video_hdmi_top (
             case (ahb_reg_addr[7:2])
                 6'h00: begin
                     reg_cam_freeze  <= ahb_wdata32[0];
+                    reg_live_fb     <= ahb_wdata32[5];
                     reg_hil_fb_mode <= ahb_wdata32[1];
                     reg_osd_en      <= ahb_wdata32[2];
                     reg_tpg_en      <= ahb_wdata32[3];
@@ -252,7 +255,7 @@ module lpr_video_hdmi_top (
 
     always @(*) begin
         case (ahb_reg_addr[7:2])
-            6'h00: ahb_reg_rdata32 = {27'd0, ~reg_sharpen_en, reg_tpg_en, reg_osd_en, reg_hil_fb_mode, reg_cam_freeze};
+            6'h00: ahb_reg_rdata32 = {26'd0, reg_live_fb, ~reg_sharpen_en, reg_tpg_en, reg_osd_en, reg_hil_fb_mode, reg_cam_freeze};
             6'h01: ahb_reg_rdata32 = {16'hCA56, frame_cnt, 1'b0, hd_vid_underflow_sync[1],
                                     hd_cam_drop_sync[1], hd_ready_hclk_sync[1], cam_active,
                                     tmds_lock_sync[1], i2c_err, i2c_done};
@@ -307,18 +310,47 @@ module lpr_video_hdmi_top (
     );
 
     wire        hdmi_hd_vs;
-    // Snapshot the MMIO controls at the start of HDMI vertical sync. The
-    // payload remains stable through the five-line pulse and the active scan.
+    // Slot writes are staging registers. Writing NBOX last commits a complete
+    // set, including zero boxes. Transfer only committed sets at vertical blank.
+    // The video side samples on the falling edge, five lines after VS rises.
+    wire [535:0] staged_boxes = {
+        {reg_x0[3], reg_x0[2], reg_x0[1], reg_x0[0]},
+        {reg_y0[3], reg_y0[2], reg_y0[1], reg_y0[0]},
+        {reg_x1[3], reg_x1[2], reg_x1[1], reg_x1[0]},
+        {reg_y1[3], reg_y1[2], reg_y1[1], reg_y1[0]},
+        {reg_len[3], reg_len[2], reg_len[1], reg_len[0]},
+        {reg_t2[3], reg_t1[3], reg_t0[3],
+                          reg_t2[2], reg_t1[2], reg_t0[2],
+                          reg_t2[1], reg_t1[1], reg_t0[1],
+                          reg_t2[0], reg_t1[0], reg_t0[0]}
+    };
+    wire commit_boxes = ahb_reg_req && ahb_wr_fire && (ahb_reg_addr[7:2] == 6'h02);
+    reg [538:0] committed_boxes, frame_boxes;
+    reg frame_osd_en, frame_tpg_en, frame_cam_active, frame_fb_mode;
     reg [2:0] sharp_vs_sync;
     reg [1:0] sharp_frame_profile;
     always @(posedge hclk or negedge hresetn) begin
         if (!hresetn) begin
             sharp_vs_sync       <= 3'b000;
             sharp_frame_profile <= 2'd2;
+            committed_boxes     <= 539'd0;
+            frame_boxes         <= 539'd0;
+            frame_osd_en        <= 1'b1;
+            frame_tpg_en        <= 1'b0;
+            frame_cam_active    <= 1'b0;
+            frame_fb_mode       <= 1'b0;
         end else begin
+            if (commit_boxes)
+                committed_boxes <= {ahb_wdata32[2:0], staged_boxes};
             sharp_vs_sync <= {sharp_vs_sync[1:0], hdmi_hd_vs};
-            if (sharp_vs_sync[1] && !sharp_vs_sync[2])
+            if (sharp_vs_sync[1] && !sharp_vs_sync[2]) begin
                 sharp_frame_profile <= reg_sharpen_en ? reg_sharp_profile : 2'd0;
+                frame_boxes         <= committed_boxes;
+                frame_osd_en        <= reg_osd_en;
+                frame_tpg_en        <= reg_tpg_en;
+                frame_cam_active    <= cam_active;
+                frame_fb_mode       <= reg_hil_fb_mode || reg_live_fb;
+            end
         end
     end
     wire        hdmi_hd_rd_en;
@@ -424,20 +456,17 @@ module lpr_video_hdmi_top (
         .hd_pix_data_i  (hdmi_hd_pix_data),
         .hd_ready_i     (hd_ready_vid_sync[1]),
         .sharp_profile_i(sharp_frame_profile),
-        .osd_en_i       (reg_osd_en),
-        .tpg_en_i       (reg_tpg_en),
-        .cam_active_i   (cam_active),
-        .hil_fb_mode_i  (reg_hil_fb_mode),
-        .osd_n_box_i    (reg_n_box),
-        .box_x0_flat_i  ({reg_x0[3], reg_x0[2], reg_x0[1], reg_x0[0]}),
-        .box_y0_flat_i  ({reg_y0[3], reg_y0[2], reg_y0[1], reg_y0[0]}),
-        .box_x1_flat_i  ({reg_x1[3], reg_x1[2], reg_x1[1], reg_x1[0]}),
-        .box_y1_flat_i  ({reg_y1[3], reg_y1[2], reg_y1[1], reg_y1[0]}),
-        .box_len_flat_i ({reg_len[3], reg_len[2], reg_len[1], reg_len[0]}),
-        .box_txt_flat_i ({reg_t2[3], reg_t1[3], reg_t0[3],
-                          reg_t2[2], reg_t1[2], reg_t0[2],
-                          reg_t2[1], reg_t1[1], reg_t0[1],
-                          reg_t2[0], reg_t1[0], reg_t0[0]}),
+        .osd_en_i       (frame_osd_en),
+        .tpg_en_i       (frame_tpg_en),
+        .cam_active_i   (frame_cam_active),
+        .hil_fb_mode_i  (frame_fb_mode),
+        .osd_n_box_i    (frame_boxes[538:536]),
+        .box_x0_flat_i  (frame_boxes[535:500]),
+        .box_y0_flat_i  (frame_boxes[499:468]),
+        .box_x1_flat_i  (frame_boxes[467:432]),
+        .box_y1_flat_i  (frame_boxes[431:400]),
+        .box_len_flat_i (frame_boxes[399:384]),
+        .box_txt_flat_i (frame_boxes[383:0]),
         .rgb_vs_o       (rgb_vs),
         .rgb_hs_o       (rgb_hs),
         .rgb_de_o       (rgb_de),

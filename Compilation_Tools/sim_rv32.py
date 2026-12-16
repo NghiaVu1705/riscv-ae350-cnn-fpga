@@ -111,6 +111,7 @@ class AE350Simulator:
         self.vid_osd_nbox = 0
         self.vid_osd_stats = 0
         self.vid_osd_regs = bytearray(256)
+        self.vid_osd_staging = bytearray(256)
 
         self.cnn_status = 0xA3500000
         self.cnn_desc_base = 0
@@ -326,7 +327,7 @@ class AE350Simulator:
             return
         if 0x010A0000 <= addr < 0x010A0100:
             off = addr - 0x010A0000
-            if off == 0x00: self.vid_ctrl = val & 0x1F
+            if off == 0x00: self.vid_ctrl = val & 0x3F
             elif off == 0x80:
                 if self.native_video:
                     self.hd_requested = bool(val & 1)
@@ -338,9 +339,11 @@ class AE350Simulator:
             elif off == 0x84:
                 if self.native_video:
                     self.sharp_profile = min(val & 3, 2)
-            elif off == 0x08: self.vid_osd_nbox = val & 0x7
+            elif off == 0x08:
+                self.vid_osd_nbox = val & 0x7
+                self.vid_osd_regs[:] = self.vid_osd_staging
             elif off == 0x0C: self.vid_osd_stats = val & 0xFFFFFFFF
-            else: self.vid_osd_regs[off:off + size] = data
+            else: self.vid_osd_staging[off:off + size] = data
             return
         if 0x01000000 <= addr < 0x01080000:
             reg = (addr >> 16) & 0xF

@@ -4,11 +4,13 @@ Firmware C bare-metal đối chứng bit-exact cho **Gowin RiscV_AE350_SOC** tr�
 
 > 📖 **Hướng dẫn đầy đủ (build FPGA + 3 phân vùng SPI Flash + chẩn đoán lỗi): xem [../HUONG_DAN_AE350.md](../HUONG_DAN_AE350.md)**.
 
+Để chạy camera, nạp `Data/Models/live/lpr_weights.bin` tại `0x700000`. Xem [Live HD v2](../release/README.md).
+
 ## Output sau khi build (`make both`)
 
 | File | Kích thước | Dùng để |
 |------|-----------:|---------|
-| `build/lpr_firmware.bin` | `7.496 B` | **Firmware LPR đầy đủ** (Standalone Native 720p HD Snapshot → CNN 16×9 PE → HDMI OSD + HIL UART2 + Log ASCII `115200 8N1`) — nạp Flash `@ 0x600000` *(bản build sẵn: `../release/lpr_firmware_c.bin`)* |
+| `build/lpr_firmware.bin` | `21.816 B` | **Firmware LPR đầy đủ** (Standalone Native 720p HD Snapshot → CNN 16×9 PE → HDMI OSD + HIL UART2 + Log ASCII `115200 8N1`) — nạp Flash `@ 0x600000` *(bản build sẵn: `../release/lpr_firmware_c.bin`)* |
 | `build/led_blink.bin` | `260 B` | Firmware tối thiểu nháy LED kiểm tra nhanh board — nạp Flash `@ 0x600000` *(bản build sẵn: `../release/led_blink.bin`)* |
 | `build/*.elf`, `*.hex`, `*.map` | — | Debug / disasm / kiểm tra `.text` tại `0x80000000` |
 | `build/host_verify` | — | Kiểm chứng C bit-exact 100% với Golden Model (`make host-test`: `400/400 B` & `3.840/3.840 B`, đọc `'47A54453'`) |

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 GZ_PATH = HERE / "ae350_customized_demo.fs.gz"
 OUT_DEFAULT = HERE.parent / "impl" / "pnr" / "ae350_customized_demo.fs"
-EXP_SHA256 = "3c6b69765f50288c2a2cfbdd9f088a9c8abc5d04cb1d54598251c8dd28b25570"
+EXP_SHA256 = "d2f54d2c2eb685635776bbcf692a73c500bc611260fdc7039854d1311c769808"
 
 
 def main() -> None:
@@ -20,12 +21,16 @@ def main() -> None:
     if got != EXP_SHA256:
         raise SystemExit(f"SHA-256 sai lệch! got={got} != exp={EXP_SHA256}")
 
+    header = re.search(rb"//CheckSum: (0x[0-9A-Fa-f]+)", data[:2048])
+    if not header:
+        raise SystemExit("Thiếu CheckSum trong tiêu đề bitstream Gowin")
+    checksum = header.group(1).decode("ascii")
     for dst in (HERE / "ae350_customized_demo.fs", OUT_DEFAULT):
         dst.parent.mkdir(parents=True, exist_ok=True)
         if dst.exists():
             dst.chmod(0o644)
         dst.write_bytes(data)
-        print(f"[OK] Đã giải nén {dst} ({len(data):,} B, CheckSum=0xC766, SHA256 khớp 100%)")
+        print(f"[OK] Đã giải nén {dst} ({len(data):,} B, CheckSum={checksum}, SHA256 khớp 100%)")
 
 
 if __name__ == "__main__":

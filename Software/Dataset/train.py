@@ -190,7 +190,8 @@ def _update_ema(ema: nn.Module, model: nn.Module, decay: float = 0.995) -> None:
 
 
 def train_plate_model(data_root: Path, out_dir: Path, steps: int, bs: int, lr: float,
-                      dev: torch.device, seed: int) -> dict:
+                      dev: torch.device, seed: int, init: Optional[Path] = None,
+                      cards: Optional[Path] = None) -> dict:
     aug_plate = data_root / "Aug" / "plate"
     if not (aug_plate / "train.txt").exists():
         raise SystemExit(f"Chưa có {aug_plate / 'train.txt'} — chạy augment.py trước.")
@@ -201,6 +202,10 @@ def train_plate_model(data_root: Path, out_dir: Path, steps: int, bs: int, lr: f
         A.export_plate_cam_eval(data_root, data_root / "Aug")
 
     X_tr, B_tr = _load_plate_split(aug_plate, "train.txt")
+    if cards:
+        extra = np.load(cards)
+        X_tr = np.concatenate((X_tr, extra["x"]))
+        B_tr.extend([[tuple(box)] for box in extra["boxes"]])
     X_va_c, B_va_c = _load_plate_split(val_cam_d, "clean.txt")
     X_va_d, B_va_d = _load_plate_split(val_cam_d, "cam.txt")
     X_te_c, B_te_c = _load_plate_split(test_cam_d, "clean.txt")
@@ -212,6 +217,8 @@ def train_plate_model(data_root: Path, out_dir: Path, steps: int, bs: int, lr: f
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     net = M.PlateNetT(drop=0.05).to(dev)
+    if init:
+        net.load_state_dict(torch.load(init, map_location="cpu", weights_only=True)["state_dict"])
     ema = copy.deepcopy(net).eval()
     opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=2e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.12)
@@ -340,7 +347,9 @@ def eval_ctc_arrays(net: M.PlateOCR_CTC, X: np.ndarray, texts: Sequence[str], de
 
 
 def train_ocr_model(data_root: Path, out_dir: Path, steps: int, bs: int, lr: float,
-                    synth_frac: float, use_synth: bool, dev: torch.device, seed: int) -> dict:
+                    synth_frac: float, use_synth: bool, dev: torch.device, seed: int,
+                    init: Optional[Path] = None, synth_dir: Optional[Path] = None) -> dict:
+    synth_dir = synth_dir or data_root / "Aug" / "ocr_synth"
     ctc_npz = data_root / "Aug" / "ocr" / "plates_ctc.npz"
     if not ctc_npz.exists():
         raise SystemExit(f"Chưa có {ctc_npz} — chạy augment.py trước.")
@@ -358,7 +367,7 @@ def train_ocr_model(data_root: Path, out_dir: Path, steps: int, bs: int, lr: flo
 
     X_ext_l, T_ext = [], []
     if use_synth and synth_frac > 0:
-        for p in (data_root / "Aug" / "ocr_synth" / "train_synth_160x48.npz",
+        for p in (synth_dir / "train_synth_160x48.npz",
                   data_root / "External" / "vn_lp_plates_160x48.npz"):
             if p.exists():
                 ze = np.load(p)
@@ -374,7 +383,7 @@ def train_ocr_model(data_root: Path, out_dir: Path, steps: int, bs: int, lr: flo
         return z["x"], [str(t) for t in z["text"]], is2
 
     X_vr, T_vr, I_vr = _load_eval(data_root / "Aug" / "ocr" / "val_real_160x48.npz")
-    X_vs, T_vs, I_vs = _load_eval(data_root / "Aug" / "ocr_synth" / "val_synth31_160x48.npz")
+    X_vs, T_vs, I_vs = _load_eval(synth_dir / "val_synth31_160x48.npz")
     X_te, T_te, I_te = _load_eval(data_root / "Aug" / "ocr" / "test_real_160x48.npz")
 
     print(f"[PlateOCR_CTC] train_real={len(X_real)}, train_synth={len(X_ext)}, "
@@ -383,6 +392,11 @@ def train_ocr_model(data_root: Path, out_dir: Path, steps: int, bs: int, lr: flo
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     net = M.PlateOCR_CTC(drop=0.06).to(dev)
+    if init:
+        checkpoint = torch.load(init, map_location="cpu", weights_only=True)
+        if checkpoint["alphabet"] != ALPHABET or checkpoint["ctc_blank"] != CTC_BLANK:
+            raise ValueError("Bảng ký tự checkpoint không khớp")
+        net.load_state_dict(checkpoint["state_dict"])
     ema = copy.deepcopy(net).eval()
     opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=2e-4)
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=steps, pct_start=0.12)
@@ -484,8 +498,12 @@ def main() -> None:
     ap.add_argument("--data", type=Path, default=DATA)
     ap.add_argument("--out", type=Path, default=DATA / "Models")
     ap.add_argument("--model", choices=["plate", "ocr", "both"], default="both")
+    ap.add_argument("--plate-init", type=Path)
+    ap.add_argument("--plate-cards", type=Path)
     ap.add_argument("--plate-steps", type=int, default=6000)
     ap.add_argument("--ocr-steps", type=int, default=10000)
+    ap.add_argument("--ocr-init", type=Path, help="Tiếp tục từ checkpoint PlateOCR_CTC")
+    ap.add_argument("--synth-dir", type=Path, help="Thư mục train/val của synth_plates.py")
     ap.add_argument("--plate-bs", type=int, default=64)
     ap.add_argument("--ocr-bs", type=int, default=128)
     ap.add_argument("--lr", type=float, default=3e-3)
@@ -499,10 +517,12 @@ def main() -> None:
     dev = M.pick_device(args.device)
     summary: dict = {"device": str(dev), "seed": args.seed}
     if args.model in ("plate", "both"):
-        summary["plate"] = train_plate_model(args.data, args.out, args.plate_steps, args.plate_bs, args.lr, dev, args.seed)
+        summary["plate"] = train_plate_model(args.data, args.out, args.plate_steps, args.plate_bs, args.lr, dev, args.seed,
+                                             args.plate_init, args.plate_cards)
     if args.model in ("ocr", "both"):
         summary["ocr"] = train_ocr_model(args.data, args.out, args.ocr_steps, args.ocr_bs, args.lr,
-                                         args.synth_frac, not args.no_synth, dev, args.seed)
+                                         args.synth_frac, not args.no_synth, dev, args.seed,
+                                         args.ocr_init, args.synth_dir)
     (args.out / "train_summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf8")
 
 

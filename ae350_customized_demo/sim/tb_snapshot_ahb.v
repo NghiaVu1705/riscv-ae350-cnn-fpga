@@ -114,6 +114,8 @@ module tb_snapshot_ahb;
                 halfword=cpu_addr[4:1];
                 if (rdata[16*cpu_addr[2:1]+:16] !== PATTERN[16*halfword+:16])
                     $fatal(1,"RGB565 subword lane mismatch at %h",cpu_addr);
+                if (size == 2 && rdata[32*cpu_addr[2]+:32] !== PATTERN[32*cpu_addr[4:2]+:32])
+                    $fatal(1,"RGB565 pair lane mismatch at %h",cpu_addr);
             end
             while (commands==before_count) @(negedge hclk);
             repeat(12) @(negedge hclk);
@@ -128,6 +130,12 @@ module tb_snapshot_ahb;
             for (pixel_index = 0; pixel_index < 16; pixel_index = pixel_index + 1)
                 check_access(32'h00e00a00 + 2*pixel_index, 1'b1, bank_index[1:0], 1'b0);
         check_access(32'h00fc1ffe,1,2,0); // last pixel
+        // Aligned pairs used by fetch_hd_gray_span, including the final pair.
+        size=2;
+        for (bank_index = 0; bank_index < 4; bank_index = bank_index + 1)
+            for (pixel_index = 0; pixel_index < 16; pixel_index = pixel_index + 2)
+                check_access(32'h00fc1fe0 + 2*pixel_index, 1'b1, bank_index[1:0], 1'b0);
+        size=1;
         check_access(32'h00e00018,0,2,0);
         check_access(32'h00001008,1,1,0);
         size=0; check_access(32'h00e00013,1,3,1);
