@@ -19,6 +19,7 @@ help:
 	@echo "  make flash-kit   Dong goi ZIP nap board gom bitstream + firmware C + trong so live"
 	@echo "  make unpack-fpga Giai nen & kiem tra SHA256 Bitstream release (.fs, 0x5293) de nap ngay"
 	@echo "  make fw          Bien dich ca Firmware Python (py2bin) va Firmware C (riscv64-elf-gcc)"
+	@echo "  make test-capture Kiem tra UART, CRC, VN-CTC va model PC"
 	@echo "  make sim-fw      Chay thu Firmware Python .bin tren trinh mo phong RV32IM + C host test"
 	@echo "  make hil-sim     Chay kiem thu HIL 20 anh test_cam qua giao thuc UART2 mo phong"
 	@echo "  make verify-all  Chay tron goi: fw + sim-rtl + sim-video + C host + RV32IM sim"
@@ -90,7 +91,11 @@ sim-snapshot-ahb:
 hil-sim: fw-py
 	$(PY) Software/HIL/hil_uart_demo.py --sim --n 20 --out-dir /tmp/lpr_hil_verify
 
-verify-all: fw sim-rtl sim-video sim-osd
+.PHONY: test-capture
+test-capture:
+	$(PY) tests/test_board_capture.py -v
+
+verify-all: fw sim-rtl sim-video sim-osd test-capture
 	$(MAKE) -C ae350_customized_demo/src_ae350 host-test
 	$(PY) Compilation_Tools/sim_rv32.py Compilation_Tools/out/lpr_ae350_app.bin
 

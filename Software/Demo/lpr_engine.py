@@ -97,8 +97,9 @@ def load_lprw(lprw_path: Path = DEFAULT_LPRW) -> Tuple[List[E.QLayer], List[E.QL
     magic, ver, n_mod, n_lay, desc_off, data_off, total_b, crc, det_thr = struct.unpack_from(
         "<4sHHIIIIIf", raw, 0
     )
-    if magic != b"LPRW":
-        raise ValueError(f"Invalid LPRW magic in {lprw_path}: {magic!r}")
+    if (magic != b"LPRW" or ver != 0x100 or n_mod not in (1, 2) or desc_off != 64
+            or data_off != desc_off + 32 * n_lay or not data_off < total_b == len(raw)):
+        raise ValueError(f"Invalid LPRW v1 layout: {lprw_path}")
     calc_crc = zlib.crc32(raw[32:total_b]) & 0xFFFFFFFF
     if calc_crc != crc:
         raise ValueError(f"LPRW CRC32 mismatch: file=0x{crc:08x}, calc=0x{calc_crc:08x}")
@@ -106,6 +107,8 @@ def load_lprw(lprw_path: Path = DEFAULT_LPRW) -> Tuple[List[E.QLayer], List[E.QL
     # Parse ModelTable (2 entries x 16 bytes right after 32-byte header)
     m_det = struct.unpack_from("<HHHHHHf", raw, 32)
     m_ocr = struct.unpack_from("<HHHHHHf", raw, 48)
+    if n_mod == 2 and (m_det[:4] != (0, 6, 160, 128) or m_ocr[:4] != (6, 7, 160, 48)):
+        raise ValueError(f"Unexpected detector/OCR layout in {lprw_path}")
     det_first, det_n = m_det[0], m_det[1]
     ocr_first, ocr_n = m_ocr[0], m_ocr[1]
 
@@ -221,6 +224,8 @@ class LPREngine:
         det_pt: Path = DEFAULT_DET_PT,
         ocr_pt: Path = DEFAULT_OCR_PT,
         device: str = "cpu",
+        *,
+        int8_only: bool = False,
     ) -> None:
         self.device = torch.device(device)
         self.has_int8 = False
@@ -237,7 +242,7 @@ class LPREngine:
             self.lprw_bytes = 0
 
         # 2. Load FP32 PyTorch models (fused Conv+BN)
-        if det_pt.exists() and ocr_pt.exists():
+        if not int8_only and det_pt.exists() and ocr_pt.exists():
             ck_det = torch.load(det_pt, map_location="cpu", weights_only=False)
             det_m = M.PlateNetT(drop=0.0)
             det_m.load_state_dict(ck_det["state_dict"])

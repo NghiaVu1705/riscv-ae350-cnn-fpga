@@ -34,7 +34,9 @@
 
 <a id="highlights"></a>
 
-## Nạp bản camera Live HD v2
+## Nạp bản camera Live HD v2.1
+
+Đã có `0x5293` và trọng số `0x33D52956` thì chỉ cập nhật firmware C tại `0x600000`. Để phân tích lại ảnh cũ, chỉ cần cập nhật công cụ PC. Chạy `python Compilation_Tools/board_capture.py --analyze board_20261216_084907.zip --truth 43AB22985` hoặc chụp mới với `--port COM12 --verify-raw`. Xem [báo cáo kiểm thử](ae350_customized_demo/release/reports/live_v2_1.md).
 
 Chạy `make flash-kit` để tạo ZIP từ bản phát hành đã kiểm tra SHA-256. Xem [hướng dẫn nạp và kiểm tra UART](ae350_customized_demo/release/README.md). Bản C dùng **`Data/Models/live/lpr_weights.bin`**. Mô hình gốc ở thư mục cha vẫn dùng cho bài kiểm thử Python và đối chiếu.
 
@@ -65,7 +67,7 @@ Chạy `make flash-kit` để tạo ZIP từ bản phát hành đã kiểm tra S
 
 ### 🐍 Firmware Biên dịch trực tiếp Python → RV32IM
 - Trình biên dịch tự phát triển [`Compilation_Tools/py2bin.py`](Compilation_Tools/py2bin.py) biên dịch trực tiếp [`lpr_ae350_app.py`](Compilation_Tools/lpr_ae350_app.py) thành mã máy **RV32IM `.bin` (`40,9 KiB`)** — **không cần GCC**.
-- Song hành cùng bản đối chứng **C bare-metal** ([`src_ae350/`](ae350_customized_demo/src_ae350/)) kích thước chỉ **`21,3 KiB`**.
+- Song hành cùng bản đối chứng **C bare-metal** ([`src_ae350/`](ae350_customized_demo/src_ae350/)) kích thước chỉ **`20,4 KiB`**.
 - Chạy đồng thời **Standalone** (tự nạp trọng số từ Flash `@ 0x700000`, không cần PC), **PC HIL UART2 CRC16**, và **Log ASCII trực tiếp về Terminal** (`P15`/`N16`, `115200 8N1`).
 
 </td>
@@ -188,7 +190,7 @@ Chi tiết 5 vòng tối ưu xem tại [`docs/PPA_REPORT.md`](docs/PPA_REPORT.md
 | ↳ Biển 1 dòng (`n=47`) / Biển 2 dòng (`n=44`) | `Exact Match` | `78,7%` / `75,0%` | **`78,7%`** / **`75,0%`** | **`0,00%`** |
 | **`PlateOCR_CTC`** · `val_synth31` đủ 31 ký tự VN (`n=1.000`) | `Char Acc` / `Exact` | `87,63%` / `65,70%` | **`87,66%`** / **`65,90%`** | **`+0,03%` / `+0,20%`** |
 
-Bản Live HD v2 có [báo cáo riêng](Data/Models/live/README.md).
+Bản Live HD v2.1 có [báo cáo riêng](Data/Models/live/README.md).
 
 Đánh giá cũ của đường nhận diện từ ảnh 720p dùng 87 ảnh tĩnh ở fold 0, với 91 biển đã gán nhãn. Đường cũ định vị đúng 26 biển (IoU ≥ 0,50) và đọc đúng toàn chuỗi 4 biển. Đường HD mới đạt 60 và 34 biển tương ứng, với 93 lượt detector. Trong tập này, 90/91 tâm biển nằm trong vùng quét giữa. Chạy lại bằng `Software/Dataset/.venv/bin/python Software/Dataset/eval_native_hd.py --fold 0`.
 
@@ -216,7 +218,7 @@ make unpack-fpga     # Giải nén & kiểm tra SHA-256 Bitstream release (0x529
 make fpga            # Tổng hợp & PnR lại Bitstream FPGA .fs từ RTL bằng Gowin EDA (gw_sh)
 make fw              # Biên dịch cả Firmware Python (py2bin.py) và Firmware C (riscv64-elf-gcc)
 make ai-export       # Xuất lại trọng số gốc dùng cho Python/HIL
-make flash-kit       # Tạo gói nạp Live HD v2 từ bản phát hành
+make flash-kit       # Tạo gói nạp Live HD v2.1 từ bản phát hành
 ```
 
 ### 2. Nạp vào Flash SPI 16 MB bằng Gowin Programmer
@@ -226,7 +228,7 @@ make flash-kit       # Tạo gói nạp Live HD v2 từ bản phát hành
 | Bước | Địa chỉ Flash | Operation trên Gowin Programmer | Tệp cần nạp | Kích thước | Vai trò |
 |:---:|---|---|---|---:|---|
 | **1** | **`0x000000`** | `exFlash Erase,Program Arora V` | `ae350_customized_demo/impl/pnr/ae350_customized_demo.fs` *(hoặc từ `release/`)* | `42,1 MB` *(~4,5 MB flash)* | Bitstream FPGA `0x5293` (AE350 + CNN + 720p60 DDR3 VFB + 3×3 Sharpen + Dual-HDMI) |
-| **2** | **`0x600000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `ae350_customized_demo/release/lpr_firmware_c.bin` | `21,3 KiB` | Firmware C Live HD v2 |
+| **2** | **`0x600000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `ae350_customized_demo/release/lpr_firmware_c.bin` | `20,4 KiB` | Firmware C Live HD v2.1 |
 | **3** | **`0x700000`** | `exFlash C Bin Erase,Program,Verify Arora V` | `Data/Models/live/lpr_weights.bin` | `217,6 KiB` | Ảnh trọng số kép `LPRW v1.0` cho chế độ **Standalone** |
 
 ### 3. Kết nối Phần cứng trên Sipeed Tang Mega 138K Pro Dock
@@ -338,7 +340,7 @@ riscv-ae350-cnn-fpga/
 │   ├── sim/
 │   │   ├── tb_lpr_cnn_accel.v        # Testbench tự kiểm chứng bit-exact 13/13 lớp CNN
 │   │   └── tb_video_hdmi.v           # Testbench Camera DVP -> DDR3 VFB -> 3×3 Sharpen -> HDMI OSD
-│   └── src_ae350/                    # Firmware C bare-metal (21,3 KiB, FPGA MMIO + CPU baseline)
+│   └── src_ae350/                    # Firmware C bare-metal (20,4 KiB, FPGA MMIO + CPU baseline)
 │       ├── Makefile, link.ld, start.S, ae350.h
 │       └── lpr_luts.h, lpr_core.{h,c}, lpr_main.c, main.c, host_verify.c
 ├── Compilation_Tools/                # Trình biên dịch trực tiếp Python -> RV32IM .bin (zero-GCC)

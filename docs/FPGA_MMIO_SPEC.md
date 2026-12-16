@@ -70,6 +70,13 @@ Mỗi lớp chiếm **32 byte (8 word 32-bit)** để giải mã địa chỉ b�
 
 ---
 
+### Chụp ảnh bằng firmware C
+
+- `0x09 CMD_SNAP_RUN` giữ ảnh HD. Phản hồi có 5 u32 (số hộp, mã khung, ms detector, ms OCR, số pixel RGB565 đã đọc), mỗi hộp 32 byte (8 u16 và 16 byte chữ). Từ cờ cuối, bit 0 báo center640, bit 1 báo xoay 180°. Khi có hộp, theo sau là 7.680 byte xám của hộp đầu. Từ v2, hai u32 cuối lưu `0x43520000 | crc16_logits` và CRC32 dữ liệu LPRW. Giá trị CRC32 bằng 0 báo không rõ trọng số, ví dụ sau khi nạp qua UART.
+- `0x0A CMD_SNAP_ROI` nhận 5 u16 (x, y, rộng, cao, bước) và trả ảnh xám. `0x0B CMD_SNAP_RELEASE` nhả khung kể cả khi phân tích lỗi.
+- `0x0C CMD_SNAP_INFO` từ v2.1 chỉ dùng lúc đang giữ ảnh. 12 u32 theo thứ tự gồm phiên bản `0x00020001`, CRC32 LPRW, CPU kHz, CNN kHz, chu kỳ chuẩn bị detector, CNN detector, giải mã hộp, cắt ảnh, CNN OCR, giải mã OCR, pixel detector và số lượt detector. Dùng clock CNN cho hai trường CNN và CPU cho các thời gian còn lại. Số chu kỳ giải mã OCR gồm cả đọc logits và CRC. Firmware cũ trả `0xEEEE0002` khi không hỗ trợ lệnh này.
+- `--verify-raw` gửi lại tensor đầu tiên bằng `0x07` (4 u32 gồm 6, 7, 1, 3840 và 7.680 byte xám XOR 128). Phản hồi gồm số chu kỳ CNN và 3.840 byte INT8 theo CHW. Đối chiếu riêng lần chạy lại và CRC16 của lần chụp. Hai chuỗi OCR khác nhau chưa đủ chứng minh lỗi CNN.
+
 ## 5. Thanh ghi Camera OV5640 PMOD1+PMOD2 & Dual-HDMI 720p60 HD + 3×3 Sharpen OSD (`0x0108_0000 – 0x010A_00FF`)
 
 | Địa chỉ | Tên | Quyền | Mô tả |

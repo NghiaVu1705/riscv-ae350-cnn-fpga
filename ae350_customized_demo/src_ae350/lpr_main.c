@@ -41,6 +41,13 @@ void *memcpy(void *dst, const void *src, size_t n)
 #define CMD_SNAP_ROI        0x0Au  /* stream BT.601 gray of a rectangle of the pinned frame */
 #define CMD_SNAP_RELEASE    0x0Bu  /* unpin, resume live mode */
 
+#define CMD_SNAP_INFO       0x0Cu  /* optional timing and firmware metadata while pinned */
+
+/* PLL outputs 1 and 0 in gowin_pll_ae350.v. The OV5640 frame rate changes
+ * with exposure, so it cannot serve as a time base for mcycle. */
+#define CPU_CYCLES_PER_MS   400000u
+#define CNN_CYCLES_PER_MS    50000u
+
 #define DET_DESC_BASE       0
 #define DET_N_LAYERS        6
 #define OCR_DESC_BASE       6
@@ -74,9 +81,15 @@ static uint32_t      g_use_stabilizer = 1u;
 static uint32_t      g_force_bsram    = 0u;
 static uint32_t      g_dump_crop_once = 0u;
 static uint32_t      g_capture_hold   = 0u;   /* 1 = PC capture session owns the pinned snapshot */
-static uint32_t      g_cyc_per_frame  = 0u;   /* calibrated mcycles per 30 fps camera frame */
+/* First two fields identify the response layout and the active package.
+ * All timings below are raw counters. CMD_SNAP_RUN stays wire-compatible. */
+typedef struct {
+    uint32_t version, package_crc, cpu_khz, cnn_khz;
+    uint32_t det_pre, det_cnn, det_decode, crop, ocr_cnn, ocr_decode;
+    uint32_t det_reads, passes;
+} snapshot_info_t;
+static snapshot_info_t g_snapshot_info;
 static uint32_t      g_period_frames  = 0u;   /* camera frames between two inferences */
-static uint32_t      g_prev_inf_cyc   = 0u;
 static uint32_t      g_prev_inf_fcnt  = 0u;
 static uint32_t      g_prev_inf_valid = 0u;
 static uint32_t      g_last_total_ms  = 0u;
@@ -455,7 +468,7 @@ static void decode_ocr(int8_t *pong, int capture, ocr_read_t *result)
 
 static uint32_t run_ocr(int8_t *ping, int8_t *pong, const lpr_layer_desc_t *descs,
                         const uint32_t *weights, int use_cpu, int hd, int capture,
-                        int8_t *preview, ocr_read_t *result)
+                        int8_t *preview, ocr_read_t *result, uint32_t *decode_cycles)
 {
     uint32_t cycles = 0;
     /* CNN overwrites ping. Keep an independent copy in DLM for a possible
@@ -479,7 +492,9 @@ static uint32_t run_ocr(int8_t *ping, int8_t *pong, const lpr_layer_desc_t *desc
         }
         ocr_read_t read = {0};
         read.rotated = turn;
+        uint32_t before_decode = ae350_rdcycle();
         decode_ocr(pong, capture, &read);
+        if (decode_cycles) *decode_cycles += ae350_rdcycle() - before_decode;
         int valid = is_valid_vn_plate(read.text, read.len);
         if (!turn) {
             *result = read;
@@ -528,7 +543,7 @@ static void osd_push_dets(const lpr_det_t *dets, int n_det, uint32_t det_cyc, ui
 {
     if ((reg_read(VID_REG_STATUS) >> 16) != 0xCA56u) return;
     uint32_t n_show = (n_det > 4) ? 4u : (uint32_t)n_det;
-    reg_write(VID_REG_OSD_STATS, (det_cyc + ocr_cyc) / 50000u);
+    reg_write(VID_REG_OSD_STATS, (det_cyc + ocr_cyc) / CNN_CYCLES_PER_MS);
     for (uint32_t i = 0; i < n_show; i++) {
         uint32_t slot = VID_REG_OSD_SLOT0 + i * 28u;
         char disp[12];
@@ -687,7 +702,7 @@ static void uart_log_cam_dets(uint32_t fcnt, const lpr_det_t *dets, int n_det,
         uart_putc(',');     uart_put_u32((uint32_t)hy1);
         uart_puts(") sc="); uart_put_u32(dets[i].score);
     }
-    uart_puts(" | cnn="); uart_put_u32((det_cyc + ocr_cyc) / 50000u);
+    uart_puts(" | cnn="); uart_put_u32((det_cyc + ocr_cyc) / CNN_CYCLES_PER_MS);
     uart_puts("ms total="); uart_put_u32(g_last_total_ms);
     uart_puts("ms T="); uart_put_u32(g_period_frames);
     uart_puts("f rd="); uart_put_u32(lpr_hd_reads / 1000u);
@@ -720,7 +735,11 @@ static int detect_native_hd(const volatile uint16_t *frame, int8_t *ping, int8_t
 
     /* A fully visible center detection has twice the spatial resolution.
      * Do not trade it for a larger, looser crop of the same object. */
-    int need_wide = !n_det || hx0[0] <= 352 || hx1[0] >= 928 ||
+    /* Keep a 16-pixel HD margin even for high-confidence boxes.
+     * A strong, already padded box safely inside the center view does not
+     * need a second 81,920-pixel scan. Weak or clipped boxes still do. */
+    int guard_x = (n_det && dets[0].score >= 217u) ? 16 : 32;
+    int need_wide = !n_det || hx0[0] <= 320 + guard_x || hx1[0] >= 960 - guard_x ||
                     hy0[0] <= 200 || hy1[0] >= 520;
     if (!need_wide) return n_det;
 
@@ -772,9 +791,7 @@ static int detect_native_hd(const volatile uint16_t *frame, int8_t *ping, int8_t
 
 static uint32_t cycles_to_ms(uint32_t cyc)
 {
-    if (g_cyc_per_frame == 0u) return 0u;
-    /* 1 camera frame = 33.33 ms at 30 fps */
-    return (uint32_t)(((uint64_t)cyc * 100u) / ((uint64_t)g_cyc_per_frame * 3u));
+    return cyc / CPU_CYCLES_PER_MS;
 }
 
 static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint32_t cam_fcnt, int native_hd)
@@ -782,14 +799,8 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
     uint32_t t_entry = ae350_rdcycle();
     lpr_hd_reads = 0u;
     if (!send_uart && native_hd) {
-        /* Calibrate core clock against the 30 fps camera frame counter (no clock assumptions) */
         uint32_t df = (cam_fcnt - g_prev_inf_fcnt) & 0xFFu;
-        if (g_prev_inf_valid && df > 0u && df < 64u) {
-            uint32_t cpf = (t_entry - g_prev_inf_cyc) / df;
-            g_cyc_per_frame = (g_cyc_per_frame == 0u) ? cpf : ((g_cyc_per_frame * 7u + cpf) >> 3);
-            g_period_frames = df;
-        }
-        g_prev_inf_cyc   = t_entry;
+        g_period_frames = (g_prev_inf_valid && df > 0u && df < 64u) ? df : 0u;
         g_prev_inf_fcnt  = cam_fcnt;
         g_prev_inf_valid = 1u;
     }
@@ -959,7 +970,7 @@ static void run_lpr_pipeline(int use_cpu, uint8_t cmd_echo, int send_uart, uint3
         else lpr_crop_resize_160x48_int8(img, hx0[i]/4, hy0[i]/3, hx1[i]/4, hy1[i]/3, ping);
         ocr_read_t read;
         ocr_cyc_sum += run_ocr(ping, pong, descs, weights, use_cpu, native_hd, 0,
-                               (native_hd || want_dump) ? crop_preview : NULL, &read);
+                               (native_hd || want_dump) ? crop_preview : NULL, &read, NULL);
         const char *raw_str = read.text;
         int raw_len = read.len;
         uint16_t ocr_conf = read.conf;
@@ -1052,6 +1063,9 @@ static void proto_stream_end(uint16_t crc)
     uart_putc((uint8_t)((crc >> 8) & 0xFFu));
 }
 
+static void command_error(uint32_t code);
+static void capture_release(void);
+
 static void capture_snap_run(void)
 {
     uint8_t  *resp = (uint8_t *)g_resp_dlm;
@@ -1064,14 +1078,20 @@ static void capture_snap_run(void)
 
     g_capture_hold = 1u;
     reg_write(VID_REG_SNAPSHOT, 0u);
-    int pinned = 0;
-    uint32_t fc0 = (reg_read(VID_REG_STATUS) >> 8) & 0xFFu;
-    for (uint32_t tries = 0; tries < 2000000u && !pinned; tries++) {
-        /* wait for a fresh camera frame so the snapshot is current */
-        if (((reg_read(VID_REG_STATUS) >> 8) & 0xFFu) != fc0 || tries > 1000000u) {
-            pinned = acquire_hd_frame();
-        }
-    }
+    uint32_t started = ae350_rdcycle();
+    uint32_t status = reg_read(VID_REG_STATUS);
+    uint32_t fc0 = (status >> 8) & 255u;
+    /* Bound the entire wait, including when no HD frame has ever been
+     * published. Never launch millions of nested 1024-poll handshakes. */
+    while (((status >> 8) & 255u) == fc0 &&
+           (uint32_t)(ae350_rdcycle() - started) < 100u * CPU_CYCLES_PER_MS)
+        status = reg_read(VID_REG_STATUS);
+    int pinned = (status & 0x18u) == 0x18u && acquire_hd_frame();
+    g_snapshot_info = (snapshot_info_t){
+        .version = 0x00020001u, .package_crc = g_package_crc,
+        .cpu_khz = CPU_CYCLES_PER_MS, .cnn_khz = CNN_CYCLES_PER_MS
+    };
+    uint32_t timeouts_before = g_cnn_timeouts;
 
     lpr_det_t dets[LPR_MAX_DETS];
     int16_t hx0[LPR_MAX_DETS], hy0[LPR_MAX_DETS], hx1[LPR_MAX_DETS], hy1[LPR_MAX_DETS];
@@ -1084,6 +1104,11 @@ static void capture_snap_run(void)
                                  &used_center, &pre_cyc, &det_cyc, &decode_cyc);
     }
     uint32_t t1 = ae350_rdcycle();
+    g_snapshot_info.det_pre = pre_cyc;
+    g_snapshot_info.det_cnn = det_cyc;
+    g_snapshot_info.det_decode = decode_cyc;
+    g_snapshot_info.det_reads = lpr_hd_reads;
+    g_snapshot_info.passes = (lpr_hd_reads > 2u * 160u * 128u) ? 2u : !!lpr_hd_reads;
     if (n_det > 4) n_det = 4;
 
     uint32_t pos = 20u;
@@ -1091,9 +1116,12 @@ static void capture_snap_run(void)
     uint16_t first_crc = 0;
     int8_t preview[OCR_PIXELS];
     for (int i = 0; i < n_det; i++) {
+        uint32_t crop_start = ae350_rdcycle();
         lpr_hd_crop_160x48_px(frame, hx0[i], hy0[i], hx1[i], hy1[i], ping);
+        g_snapshot_info.crop += ae350_rdcycle() - crop_start;
         ocr_read_t read;
-        (void)run_ocr(ping, pong, descs, weights, 0, 1, i == 0, preview, &read);
+        g_snapshot_info.ocr_cnn += run_ocr(ping, pong, descs, weights, 0, 1,
+                                           i == 0, preview, &read, &g_snapshot_info.ocr_decode);
         if (i == 0) {
             first_crc = read.crc;
             for (int p = 0; p < OCR_PIXELS; p++) resp[tensor_pos + (uint32_t)p] = (uint8_t)preview[p] ^ 0x80u;
@@ -1110,6 +1138,11 @@ static void capture_snap_run(void)
         pos += 32u;
     }
     uint32_t t2 = ae350_rdcycle();
+    if (!pinned || !g_weights_ready || g_cnn_timeouts != timeouts_before) {
+        capture_release();
+        command_error(!pinned ? 0xEEEE0005u : (!g_weights_ready ? 0xEEEE0006u : 0xEEEE0004u));
+        return;
+    }
     if (n_det > 0) {
         pos += OCR_PIXELS;
         /* Backward-compatible trailer, little endian. Compare actual network
@@ -1165,6 +1198,8 @@ static int valid_request(uint8_t cmd, uint32_t len, const uint32_t *words)
     case CMD_RUN_LPR:
     case CMD_RUN_LPR_CPU:
         return len == 320u * 240u;
+    case CMD_SNAP_INFO:
+        return !len && g_capture_hold;
     case CMD_SNAP_ROI:
         return len == 10 && g_capture_hold && (reg_read(VID_REG_SNAPSHOT) & 1u);
     case CMD_LOAD_DESC:
@@ -1280,6 +1315,10 @@ static void handle_command(uint8_t cmd, uint32_t len, uint8_t *rx)
             capture_snap_roi(rx);
             break;
 
+        case CMD_SNAP_INFO:
+            proto_send(cmd, (const uint8_t *)&g_snapshot_info, sizeof(g_snapshot_info));
+            break;
+
         case CMD_SNAP_RELEASE:
             capture_release();
             rw[0] = 0u;
@@ -1305,7 +1344,7 @@ int main(void)
     led_set(LED3_BIT);
     uart_puts("\r\n=== LPR RISC-V AE350 + FPGA GW5AST-138B (C Bare-Metal) ===\r\n");
     uart_log_status();
-    uart_puts("[LPR-AE350] Live HD v2. Ready (115200 8N1). s=status, p=preview, 0..2=sharp, v=vote, b=hd/bsram, t=tpg.\r\n");
+    uart_puts("[LPR-AE350] Live HD v2.1. Ready (115200 8N1). s=status, p=preview, 0..2=sharp, v=vote, b=hd/bsram, t=tpg.\r\n");
 
     for (;;) {
         if ((reg_read(UART_LSR) & UART_LSR_DR) != 0u) {
@@ -1383,7 +1422,7 @@ int main(void)
 
         if (g_capture_hold) {
             /* PC capture tool vanished mid-session: resume live mode after ~5 s of silence */
-            uint32_t lim = g_cyc_per_frame ? g_cyc_per_frame * 150u : 0x7FFFFFFFu;
+            uint32_t lim = CPU_CYCLES_PER_MS * 5000u;
             if ((uint32_t)(ae350_rdcycle() - g_capture_cyc) > lim) {
                 capture_release();
                 uart_puts("[LPR-AE350] Capture timeout, live mode resumed.\r\n");

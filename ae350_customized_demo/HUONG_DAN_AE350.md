@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng AE350 trên Tang Mega 138K Pro
 
-> Bản [Live HD v2](release/README.md) dùng bitstream `0x5293`, firmware C và trọng số `Data/Models/live/lpr_weights.bin`. Đã kiểm chứng bằng mô phỏng, cần kiểm tra tiếp trên board thật.
+> Bản [Live HD v2.1](release/README.md) dùng bitstream `0x5293`, firmware C và trọng số `Data/Models/live/lpr_weights.bin`. Đã kiểm chứng bằng mô phỏng, cần kiểm tra tiếp trên board thật.
 >
 > Board: Sipeed Tang Mega 138K Pro (`GW5AST-LV138FPG676AC1/I0`) — FPGA có nhân cứng RISC-V **AE350** (Andes A25 @ 400 MHz chuẩn C1, AHB/APB/DDR 50 MHz).
 
@@ -13,7 +13,7 @@ Hệ thống gồm **3 phân vùng độc lập** trên cùng chip SPI Flash `W2
 | Phân vùng | Build bằng / Nguồn sẵn có | Output | Nạp vào Flash |
 |------|-----------|--------|---------|
 | **1. Bitstream FPGA** (AE350 + CNN 16×9 PE + 720p60 DDR3 VFB + 3×3 Sharpen + Dual-HDMI) | `make fpga` (`gw_sh`) hoặc `make unpack-fpga` (từ `release/*.fs.gz`) | `impl/pnr/ae350_customized_demo.fs` (`0x5293`) | **`0x000000`** *(hoặc SRAM)* |
-| **2. Firmware RISC-V** (Python→RV32IM hoặc C bare-metal) | `make fw` (`py2bin.py` / `riscv64-elf-gcc`) hoặc từ `release/*.bin` | `Compilation_Tools/out/lpr_ae350_app.bin` (`40,9 KiB`)<br>hoặc `src_ae350/build/lpr_firmware.bin` (`21,3 KiB`) | **`0x600000`** *(XIP `@ 0x80000000`)* |
+| **2. Firmware RISC-V** (Python→RV32IM hoặc C bare-metal) | `make fw` (`py2bin.py` / `riscv64-elf-gcc`) hoặc từ `release/*.bin` | `Compilation_Tools/out/lpr_ae350_app.bin` (`40,9 KiB`)<br>hoặc `src_ae350/build/lpr_firmware.bin` (`20,4 KiB`) | **`0x600000`** *(XIP `@ 0x80000000`)* |
 | **3. Trọng số AI kép (`LPRW v1.0`)** (`PlateNet-T+` + `PlateOCR_CTC`) | `make flash-kit` hoặc dùng sẵn trên Git | `Data/Models/live/lpr_weights.bin` (`217,6 KiB`) | **`0x700000`** *(XIP `@ 0x80100000`)* |
 
 CPU chạy kiểu **XIP**: đọc lệnh trực tiếp từ SPI flash và khi bật nguồn tự động kiểm tra chữ ký `LPRW` tại `0x80100000` (Flash `0x700000`) để tải trọng số vào `256 KB` Weight BSRAM cho chế độ **Standalone Camera → HDMI**.
@@ -104,7 +104,7 @@ make fw
 ```
 
 - **Firmware Python → RV32IM (không cần GCC):** `Compilation_Tools/out/lpr_ae350_app.bin` (`41.848 B`, bản sao sẵn trong `ae350_customized_demo/release/lpr_ae350_app.bin`).
-- **Firmware C bare-metal (cần `riscv64-elf-gcc`):** `ae350_customized_demo/src_ae350/build/lpr_firmware.bin` (`21.816 B`, bản sao sẵn trong `ae350_customized_demo/release/lpr_firmware_c.bin`) và `led_blink.bin` (`260 B`).
+- **Firmware C bare-metal (cần `riscv64-elf-gcc`):** `ae350_customized_demo/src_ae350/build/lpr_firmware.bin` (`20.864 B`, bản sao sẵn trong `ae350_customized_demo/release/lpr_firmware_c.bin`) và `led_blink.bin` (`260 B`).
 - **Không** add file firmware `.bin` vào project Gowin — FPGA và Firmware nạp vào các địa chỉ Flash tách biệt.
 
 ## 5. Nạp board (Gowin Programmer)
